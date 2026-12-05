@@ -1,0 +1,715 @@
+import os
+import sys
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QGridLayout, QLabel,
+                             QCheckBox, QDoubleSpinBox, QSpinBox, QComboBox,
+                             QLineEdit, QPushButton, QTabWidget, QHBoxLayout)
+from PyQt6.QtCore import Qt, pyqtSignal
+import numpy as np
+import matplotlib as mpl
+from PyQt6.QtGui import QImage, QPixmap, QIcon
+from PyQt6.QtCore import QSize
+import ast
+from matplotlib.colors import ListedColormap, to_rgba
+
+# Get the directory of the current script
+script_dir = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.join(script_dir, ))
+
+# ---- Lists for GUI (Unchanged)
+Overlay_options = ['True', 'False']
+Time_Units = ['hrs','min','s','ms','\u03BCs']
+Current_Units = ['A', 'mA', '\u03BCA', 'nA', 'pA', 'fA']
+Potential_Units = ['kV', 'V', 'mV', '\u03BCV']
+Reference_ = ['SCE', 'Ag/AgCl', 'RHE', 'SHE', 'Ag wire', 'PdH\u2082', 'Fc/Fc\u207A', 'Custom']
+Export_format_types = ['png', 'pdf', 'svg', 'jpg']
+fig2Options = ['V vs t','I vs t','I vs V']
+EIS_options = ['Nyquist', '|Z| Bode', 'Phase Bode']
+Impedance_units = ['G\u03A9', 'M\u03A9', 'k\u03A9', '\u03A9']
+Axis_scales = ['linear', 'log', 'logit', 'symlog']
+Location_cbar = ['right', 'top', 'bottom', 'left']
+Curr_den_units = ['m²', 'cm²']
+Legend_loc = ['best', 'upper left', 'upper right',
+              'lower left', 'lower right','upper center',
+              'lower center', 'center left', 'center right', 'center']
+
+Inset_loc = ['center', 'center left', 'center right',
+             'upper center','upper left', 'upper right',
+             'lower center','lower left', 'lower right']
+
+mask_options = ['t', 'V', 'I']
+
+# Data for the cascading OptionMenus
+cmaps_data = {
+    'Custom' : ['Manual list', 'Single color'],
+    'Sequential 1': ['viridis', 'plasma', 'inferno', 'magma', 'cividis'],
+    'Sequential 2': ['Greys', 'Purples', 'Blues', 'Greens', 'Oranges', 'Reds',
+                      'YlOrBr', 'YlOrRd', 'OrRd', 'PuRd', 'RdPu', 'BuPu',
+                      'GnBu', 'PuBu', 'YlGnBu', 'PuBuGn', 'BuGn', 'YlGn'],
+    'Sequential 3': ['binary', 'gist_yarg', 'gist_gray', 'gray', 'bone',
+                      'pink', 'spring', 'summer', 'autumn', 'winter', 'cool',
+                      'Wistia', 'hot', 'afmhot', 'gist_heat', 'copper'],
+    'Diverging': ['PiYG', 'PRGn', 'BrBG', 'PuOr', 'RdGy', 'RdBu', 'RdYlBu',
+                      'RdYlGn', 'Spectral', 'coolwarm', 'bwr', 'seismic',
+                      'berlin', 'managua', 'vanimo'],
+    'Cyclic': ['twilight', 'twilight_shifted', 'hsv'],
+    'Qualitative': ['Pastel1', 'Pastel2', 'Paired', 'Accent', 'Dark2',
+                      'Set1', 'Set2', 'Set3', 'tab10', 'tab20', 'tab20b',
+                      'tab20c'],
+    'Miscellaneous': ['flag', 'prism', 'ocean', 'gist_earth', 'terrain',
+                      'gist_stern', 'gnuplot', 'gnuplot2', 'CMRmap',
+                      'cubehelix', 'brg', 'gist_rainbow', 'rainbow', 'jet',
+                      'turbo', 'nipy_spectral', 'gist_ncar',],
+    'StyleFile': ['Default']
+}
+cmaps = ['viridis', 'hot', 'gist_gray', 'afmhot', 'plasma', 'inferno', 
+         'magma', 'cividis','Greys', 'Purples', 'Blues', 'Greens', 
+         'Oranges', 'Reds', 'YlOrBr', 'YlOrRd', 'OrRd', 'PuRd', 'RdPu', 
+         'BuPu','GnBu', 'PuBu', 'YlGnBu', 'PuBuGn', 'BuGn', 'YlGn',
+         'PiYG', 'PRGn', 'BrBG', 'PuOr', 'RdGy', 'RdBu', 'RdYlBu',
+         'RdYlGn', 'coolwarm', 'bwr']
+
+linestyle_str = ['solid', 'None', 'dotted', 'dashed', 'dashdot']
+
+marker_str = ["None", ".", ",", "o", "v", "^", "<", ">", "1", "2", "3", "4", "8", "s",
+              "p", "P", "*", "h", "H", "+", "x", "X", "D", "d", "|", "_", 0, 1, 2, 3]
+
+peak_analysis_options = ['None', 'Reversible', 'Peak Finder']
+
+class GUISetupMethods():
+    """
+    In PyQt, it's often cleaner to pass the parent layout to these setup methods
+    rather than a raw frame.
+    """
+    
+    # --- PyQt Helper Methods ---
+    def add_label(self, layout, text, row, col, align_right=True):
+        lbl = QLabel(text)
+        alignment = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter if align_right else Qt.AlignmentFlag.AlignLeft
+        layout.addWidget(lbl, row, col, alignment=alignment)
+        return lbl
+
+    def add_combo(self, layout, items, row, col, default_idx=0):
+        cb = QComboBox()
+        cb.addItems([str(item) for item in items])
+        if 0 <= default_idx < len(items):
+            cb.setCurrentIndex(default_idx)
+        layout.addWidget(cb, row, col)
+        return cb
+
+    def add_lineedit(self, layout, default_text, row, col):
+        le = QLineEdit(str(default_text))
+        layout.addWidget(le, row, col)
+        return le
+    
+    def add_doublespinbox(self, layout, default_val, row, col, min_val=0.5, max_val=50.0, step=0.5, suffix=" in"):
+        sb = QDoubleSpinBox()
+        sb.setRange(min_val, max_val)
+        sb.setDecimals(2)
+        sb.setSingleStep(step)
+        sb.setValue(default_val)
+        if suffix:
+            sb.setSuffix(suffix)
+        layout.addWidget(sb, row, col)
+        return sb
+
+    # --- Frame Builders ---
+
+    def MakePlotParamsFrame(self, parent_widget):
+        '''Plot Options Frame'''
+        layout = QGridLayout(parent_widget)
+        
+        self.add_label(layout, 'Overlay: ', 0, 0)
+        self.overlay_combo = self.add_combo(layout, Overlay_options, 0, 1, 1)
+        
+        self.add_label(layout, 'File selection: ', 0, 2)
+        self.fig2ptselection_combo = self.add_combo(layout, ["1"], 0, 3, 0)
+
+    def MakePlotTypeFrame(self, parent_widget):
+        '''Main Frame for all Tabs (Replaces Notebook)'''
+        layout = QVBoxLayout(parent_widget)
+        self.main_tabs = QTabWidget()
+        layout.addWidget(self.main_tabs)
+
+        # Create the widgets that will act as tabs
+        self.tab_volt = QWidget()
+        self.tab_eis = QWidget()
+        self.tab_customize = QWidget()
+        self.tab_analysis = QWidget()
+        self.tab_export = QWidget()
+
+        # Add tabs to the QTabWidget
+        self.main_tabs.addTab(self.tab_volt, 'Voltamperometric')
+        self.main_tabs.addTab(self.tab_eis, 'EIS')
+        self.main_tabs.addTab(self.tab_customize, 'Customize Plot')
+        self.main_tabs.addTab(self.tab_analysis, 'Analysis')
+        self.main_tabs.addTab(self.tab_export, 'Export')
+
+        # Build out the Volt Tab (others are left as exercises/next steps)
+        self.MakeVoltFrame(self.tab_volt)
+        self.MakeEISFrame(self.tab_eis)
+        self.MakeCustomizeFrame(self.tab_customize)
+        self.MakeDataControlFrame(self.tab_analysis)
+        self.MakeExportSettingsFrame(self.tab_export)
+
+    def MakeVoltFrame(self, frame):
+        '''Make Frame for Voltamperometric Tab'''
+        main_layout = QVBoxLayout(frame)
+        
+        # ---- Top Section (NormFrame)
+        top_widget = QWidget()
+        top_layout = QGridLayout(top_widget)
+        main_layout.addWidget(top_widget)
+
+        self.add_label(top_layout, 'Plot type: ', 0, 0)
+        self.IV_selection_combo = self.add_combo(top_layout, fig2Options, 0, 1, 2)
+        # TODO: self.fig2selection
+
+        self.add_label(top_layout, 'Title: ', 1, 0)
+        self.title_name = self.add_lineedit(top_layout, '', 1, 1)
+
+        self.add_label(top_layout, 'Time Units: ', 2, 0)
+        self.time_units_combo = self.add_combo(top_layout, Time_Units, 2, 1, 2)
+
+        self.add_label(top_layout, 'Reference Type: ', 3, 0)
+        self.reference_combo = self.add_combo(top_layout, Reference_, 3, 1, 0)
+        self.custom_ref_entry = self.add_lineedit(top_layout, '', 3, 2)
+        self.custom_ref_entry.setEnabled(False) # Default disabled until custom is selected
+        
+        self.add_label(top_layout, 'Potential Units: ', 4, 0)
+        self.potential_units_combo = self.add_combo(top_layout, Potential_Units, 4, 1, 1)
+
+        self.add_label(top_layout, 'Current Units: ', 5, 0)
+        self.current_units_combo = self.add_combo(top_layout, Current_Units, 5, 1, 0)
+
+        # ---- Nested Tabs (Axis, Cycles, Shifts, Density, Colorbar)
+        self.volt_inner_tabs = QTabWidget()
+        main_layout.addWidget(self.volt_inner_tabs)
+
+        # 1. Axis Tab
+        tab_axis = QWidget()
+        axis_layout = QGridLayout(tab_axis)
+        self.add_label(axis_layout, 'Box aspect: ', 0, 0)
+        self.box_aspect = self.add_lineedit(axis_layout, '', 0, 1)
+        
+        self.add_label(axis_layout, '', 1, 0)
+        
+        self.add_label(axis_layout, 'X-axis', 2, 0, True)
+        self.add_label(axis_layout, 'Major tick multiple: ', 3, 0)
+        self.x_axis_tickmultiple = self.add_lineedit(axis_layout, '', 3, 1)
+        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 0)
+        self.x_axis_minor_tickmultiple = self.add_lineedit(axis_layout, '', 4, 1)
+        
+        self.add_label(axis_layout, 'Min: ', 5, 0)
+        self.echem_xminval = self.add_lineedit(axis_layout, '', 5, 1)
+        self.add_label(axis_layout, 'Max: ', 6, 0)
+        self.echem_xmaxval = self.add_lineedit(axis_layout, '', 6, 1)
+        
+        self.add_label(axis_layout, 'Y-axis', 2, 4, True)
+        self.add_label(axis_layout, 'Major tick multiple: ', 3, 4)
+        self.y_axis_tickmultiple = self.add_lineedit(axis_layout, '', 3, 5)
+        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 4)
+        self.y_axis_minor_tickmultiple = self.add_lineedit(axis_layout, '', 4, 5)
+        
+        self.add_label(axis_layout, 'Min: ', 5, 4)
+        self.echem_yminval = self.add_lineedit(axis_layout, '', 5, 5)
+        self.add_label(axis_layout, 'Max: ', 6, 4)
+        self.echem_ymaxval = self.add_lineedit(axis_layout, '', 6, 5)
+        axis_layout.setRowStretch(7, 1)  # Pushes controls cleanly to the top
+        self.volt_inner_tabs.addTab(tab_axis, "Axis")
+
+        # 2. Cycles & Files Tab
+        tab_cycles = QWidget()
+        cycles_layout = QGridLayout(tab_cycles)
+        self.add_label(cycles_layout, 'Cycles to Plot: ', 0, 0)
+        self.cycles_to_plot = self.add_lineedit(cycles_layout, '', 0, 1)
+        
+        self.add_label(cycles_layout, 'Manual Input: ', 1, 0)
+        self.cycles_to_plot_manual = self.add_combo(cycles_layout, Overlay_options, 1, 1, 1)
+        
+        self.add_label(cycles_layout, 'Files to Plot: ', 2, 0)
+        self.files_to_plot = self.add_lineedit(cycles_layout, '', 2, 1)
+        self.add_label(cycles_layout, '(Only for Overlay)', 2, 2, align_right=False)
+        cycles_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
+        self.volt_inner_tabs.addTab(tab_cycles, "Cycles && Files")
+
+        # 3. Shifts Tab
+        tab_shifts = QWidget()
+        shifts_layout = QGridLayout(tab_shifts)
+        self.add_label(shifts_layout, 'X-axis shifts: ', 0, 0)
+        self.x_axis_shifts = self.add_lineedit(shifts_layout, '', 0, 1)
+        self.add_label(shifts_layout, 'Y-axis shifts: ', 1, 0)
+        self.y_axis_shifts = self.add_lineedit(shifts_layout, '', 1, 1)
+        self.add_label(shifts_layout, '', 2, 0)
+        
+        self.add_label(shifts_layout, 'Partial Import of data', 3, 0, align_right=False)
+        
+        self.add_label(shifts_layout, 'Greater than: ', 4, 0)
+        self.start_after_option = self.add_combo(shifts_layout, Overlay_options, 4, 1, 1)
+        self.start_after_var = self.add_combo(shifts_layout, mask_options, 5, 0, 0)
+        self.start_after_float = self.add_lineedit(shifts_layout, '', 5, 1)
+        
+        self.add_label(shifts_layout, 'Less than: ', 6, 0)
+        self.end_before_option = self.add_combo(shifts_layout, Overlay_options, 6, 1, 1)
+        self.end_before_var = self.add_combo(shifts_layout, mask_options, 7, 0, 0)
+        self.end_before_float = self.add_lineedit(shifts_layout, '', 7, 1)
+        
+        shifts_layout.setRowStretch(8, 1)  # Pushes controls cleanly to the top
+        
+        self.volt_inner_tabs.addTab(tab_shifts, "Shifts")
+        
+        # 4. Density Tab
+        tab_density = QWidget()
+        density_layout = QGridLayout(tab_density)
+        self.add_label(density_layout, 'Current Density: ', 0, 0)
+        self.current_density_combo = self.add_combo(density_layout, Overlay_options, 0, 1, 1)
+        self.add_label(density_layout, 'Area Units: ', 1, 0)
+        self.curr_den_units = self.add_combo(density_layout, Curr_den_units, 1, 1, 1)
+        self.add_label(density_layout, 'Area: ', 2, 0)
+        self.curr_den_area = self.add_lineedit(density_layout, '', 2, 1)
+        density_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
+        self.volt_inner_tabs.addTab(tab_density, "Current Density")
+        
+        # 5. Colorbar Tab
+        tab_colorbar = QWidget()
+        colorbar_layout = QGridLayout(tab_colorbar)
+        self.add_label(colorbar_layout, 'Colorbar: ', 0, 0)
+        self.Colorbar_ = self.add_combo(colorbar_layout, Overlay_options, 0, 1, 1)
+        self.add_label(colorbar_layout, 'Size: ', 1, 0)
+        self.fraction_for_cbar = self.add_lineedit(colorbar_layout, '3', 1, 1)
+        self.add_label(colorbar_layout, 'Pad: ', 2, 0)
+        self.pad_for_cbar = self.add_lineedit(colorbar_layout, '5', 2, 1)
+        self.add_label(colorbar_layout, 'Label: ', 3, 0)
+        self.cbar_label = self.add_lineedit(colorbar_layout, '', 3, 1)
+        self.add_label(colorbar_layout, 'Location: ', 4, 0)
+        self.Location_for_cbar = self.add_combo(colorbar_layout, Location_cbar, 4, 1, 0)
+        self.add_label(colorbar_layout, 'Tick Labels: ', 5, 0)
+        self.labels_for_cbar = self.add_lineedit(colorbar_layout, '', 5, 1)
+        self.add_label(colorbar_layout, 'Number of Ticks: ', 6, 0)
+        self.ticknum_for_cbar = self.add_lineedit(colorbar_layout, '', 6, 1)
+        colorbar_layout.setRowStretch(7, 1)  # Pushes controls cleanly to the top
+        self.volt_inner_tabs.addTab(tab_colorbar, "Colorbar")
+    
+        
+    def MakeEISFrame(self, frame):
+        '''Make Frame for EIS Tab'''
+        main_layout = QVBoxLayout(frame)
+        
+        # ---- Top Section
+        top_widget = QWidget()
+        top_layout = QGridLayout(top_widget)
+        main_layout.addWidget(top_widget)
+        
+        self.add_label(top_layout, 'Plot type: ', 0, 0)
+        self.EIS_view_selection = self.add_combo(top_layout, EIS_options, 0, 1, 0)
+        
+        self.add_label(top_layout, 'Title: ', 1, 0)
+        self.title_name_EIS = self.add_lineedit(top_layout, '', 1, 1)
+        
+        self.add_label(top_layout, 'Impedance Units: ', 2, 0)
+        self.ImpedanceUnits_ = self.add_combo(top_layout, Impedance_units, 2, 1, 3)
+        
+        self.add_label(top_layout, 'Scale: ', 3, 0)
+        self.Scale_EIS = self.add_combo(top_layout, Axis_scales, 3, 1, 0)
+        
+        top_layout.setRowStretch(4, 1)  # Pushes controls cleanly to the top
+        
+        # ---- Nested Tabs (Axis, Cycles, Shifts)
+        self.eis_inner_tabs = QTabWidget()
+        main_layout.addWidget(self.eis_inner_tabs)
+        
+        # 1. Axis Tab
+        tab_axis = QWidget()
+        axis_layout = QGridLayout(tab_axis)
+        self.add_label(axis_layout, 'Box aspect: ', 0, 0)
+        self.box_aspect_EIS = self.add_lineedit(axis_layout, '', 0, 1)
+        
+        self.add_label(axis_layout, '', 1, 0)
+        
+        self.add_label(axis_layout, 'X-axis', 2, 0, True)
+        self.add_label(axis_layout, 'Major tick multiple: ', 3, 0)
+        self.x_axis_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 3, 1)
+        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 0)
+        self.x_axis_minor_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 4, 1)
+        
+        self.add_label(axis_layout, 'Min: ', 5, 0)
+        self.echem_xminval_EIS = self.add_lineedit(axis_layout, '', 5, 1)
+        self.add_label(axis_layout, 'Max: ', 6, 0)
+        self.echem_xmaxval_EIS = self.add_lineedit(axis_layout, '', 6, 1)
+        
+        self.add_label(axis_layout, 'Y-axis', 2, 4, True)
+        self.add_label(axis_layout, 'Major tick multiple: ', 3, 4)
+        self.y_axis_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 3, 5)
+        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 4)
+        self.y_axis_minor_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 4, 5)
+        
+        self.add_label(axis_layout, 'Min: ', 5, 4)
+        self.echem_yminval_EIS = self.add_lineedit(axis_layout, '', 5, 5)
+        self.add_label(axis_layout, 'Max: ', 6, 4)
+        self.echem_ymaxval_EIS = self.add_lineedit(axis_layout, '', 6, 5)
+        axis_layout.setRowStretch(7, 1)  # Pushes controls cleanly to the top
+        self.eis_inner_tabs.addTab(tab_axis, "Axis")
+        
+        # 2. Cycles & Files Tab
+        tab_cycles = QWidget()
+        cycles_layout = QGridLayout(tab_cycles)
+        self.add_label(cycles_layout, 'Cycles to Plot: ', 0, 0)
+        self.cycles_to_plot_EIS = self.add_lineedit(cycles_layout, '', 0, 1)
+        
+        self.add_label(cycles_layout, 'Manual Input: ', 1, 0)
+        self.cycles_to_plot_manual_EIS = self.add_combo(cycles_layout, Overlay_options, 1, 1, 1)
+        
+        self.add_label(cycles_layout, 'Files to Plot: ', 2, 0)
+        self.files_to_plot_EIS = self.add_lineedit(cycles_layout, '', 2, 1)
+        self.add_label(cycles_layout, '(Only for Overlay)', 2, 2, align_right=False)
+        cycles_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
+        self.eis_inner_tabs.addTab(tab_cycles, "Cycles && Files")
+        
+        # 3. Shifts Tab
+        tab_shifts = QWidget()
+        shifts_layout = QGridLayout(tab_shifts)
+        self.add_label(shifts_layout, 'X-axis shifts: ', 0, 0)
+        self.x_axis_shifts_EIS = self.add_lineedit(shifts_layout, '', 0, 1)
+        self.add_label(shifts_layout, 'Y-axis shifts: ', 1, 0)
+        self.y_axis_shifts_EIS = self.add_lineedit(shifts_layout, '', 1, 1)
+        shifts_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
+        self.eis_inner_tabs.addTab(tab_shifts, "Shifts")
+    
+    def MakeCustomizeFrame(self, frame):
+        '''Make Frame for Color, Legend, Lines, and Markers'''
+        main_layout = QVBoxLayout(frame)
+        
+        # ---- Top Section
+        top_widget = QWidget()
+        top_layout = QGridLayout(top_widget)
+        main_layout.addWidget(top_widget)
+        
+        # ---- Color Frame
+        # 1. Category Dropdown (replaces first OptionMenu)
+        self.add_label(top_layout, 'Category: ', 0, 0)
+        self.category_combo = self.add_combo(top_layout, cmaps_data.keys(), 0, 1, 0)
+
+        # 2. Colormap Dropdown (replaces second OptionMenu)
+        self.add_label(top_layout, 'Cmap: ', 0, 2)
+        self.cmap_combo = self.add_combo(top_layout, '', 0, 3, 0)
+
+        # 3. Custom Colors Input (replaces Entry + StringVar)
+        self.custom_entry = self.add_lineedit(top_layout, '#4C72B0, #55A868, #C44E52, #8172B2, #CCB974, #64B5CD', 0, 4)
+        
+        self.reverse_chk = QCheckBox("Reverse")
+        top_layout.addWidget(self.reverse_chk, 0, 5)
+        
+        self.add_label(top_layout, 'Min: ', 1, 0)
+        self.echem_cmap_minval = self.add_lineedit(top_layout, '0', 1, 1)
+        self.add_label(top_layout, 'Max: ', 1, 2)
+        self.echem_cmap_maxval = self.add_lineedit(top_layout, '1', 1, 3)
+        
+        self.add_label(top_layout, '', 2, 0)
+        self.add_label(top_layout, 'Custom Axis Labels', 3, 0)
+        self.add_label(top_layout, 'X-axis: ', 4, 0)
+        self.x_custom_label = self.add_lineedit(top_layout, '', 4, 1)
+        self.add_label(top_layout, 'Y-axis: ', 4, 2)
+        self.y_custom_label = self.add_lineedit(top_layout, '', 4, 3)
+        
+        # ---- Nested Tabs (Legend & Linestyle & Markers, Inset)
+        self.custom_inner_tabs = QTabWidget()
+        main_layout.addWidget(self.custom_inner_tabs)
+        
+        # 1. Legend Tab
+        tab_legend = QWidget()
+        legend_layout = QGridLayout(tab_legend)
+        
+            # Legend
+        self.add_label(legend_layout, 'Legend: ', 0, 0)
+        self.Legend_ = self.add_combo(legend_layout, Overlay_options, 0, 1, 1)
+        self.add_label(legend_layout, 'Labels: ', 1, 0)
+        self.labels_for_legend = self.add_lineedit(legend_layout, '', 1, 1)
+        
+        self.add_label(legend_layout, 'Location: ', 2, 0)
+        self.location_for_legend = self.add_combo(legend_layout, Legend_loc, 2, 1, 0)
+        self.add_label(legend_layout, 'Size: ', 3, 0)
+        self.fontsize_for_legend = self.add_lineedit(legend_layout, '', 3, 1)
+        self.add_label(legend_layout, 'Handle Length: ', 4, 0)
+        self.handle_length_legend = self.add_lineedit(legend_layout, '1.5', 4, 1)
+        legend_layout.setRowStretch(5, 1)  # Pushes controls cleanly to the top
+        self.custom_inner_tabs.addTab(tab_legend, "Legend")
+        
+        # 2. Linestyle & Markers Tab
+        tab_line_mark = QWidget()
+        line_mark_layout = QGridLayout(tab_line_mark)
+        
+            # Linestyle
+        self.add_label(line_mark_layout, 'Line width: ', 6, 0)
+        self.line_width = self.add_lineedit(line_mark_layout, '2', 6, 1)
+        self.add_label(line_mark_layout, 'Line Style: ', 7, 0)
+        self.line_style = self.add_combo(line_mark_layout, linestyle_str, 7, 1, 0)
+        self.manual_line_styles = self.add_lineedit(line_mark_layout, '', 7, 2)
+        self.add_label(line_mark_layout, '', 8, 0)
+        
+            # Makers
+        self.add_label(line_mark_layout, 'Marker size: ', 9, 0)
+        self.marker_width = self.add_lineedit(line_mark_layout, '5', 9, 1)
+        self.add_label(line_mark_layout, 'Marker Style: ', 10, 0)
+        self.marker_style = self.add_combo(line_mark_layout, marker_str, 10, 1, 0)
+        self.manual_marker_styles = self.add_lineedit(line_mark_layout, '', 10, 2)
+        line_mark_layout.setRowStretch(11, 1)  # Pushes controls cleanly to the top
+        
+        self.custom_inner_tabs.addTab(tab_line_mark, "Linestyle && Makers")
+        
+        # 3. Inset Tab
+        tab_inset = QWidget()
+        inset_layout = QGridLayout(tab_inset)
+        
+            # Main
+        self.add_label(inset_layout, 'Inset: ', 0, 0)
+        self.Inset_ = self.add_combo(inset_layout, Overlay_options, 0, 1, 1)
+        self.add_label(inset_layout, '% Width: ', 1, 0)
+        self.percent_width_Inset = self.add_lineedit(inset_layout, '25', 1, 1)
+        self.add_label(inset_layout, '% Height: ', 1, 2)
+        self.percent_height_Inset = self.add_lineedit(inset_layout, '25', 1, 3)
+        self.add_label(inset_layout, 'Location: ', 2, 0)
+        self.location_for_Inset = self.add_combo(inset_layout, Inset_loc, 2, 1, 0)
+        self.add_label(inset_layout, 'Color: ', 2, 2)
+        self.Color_Inset = self.add_lineedit(inset_layout, 'red', 2, 3)
+        self.add_label(inset_layout, '', 3, 0)
+        
+            # Axis Ticks
+        self.add_label(inset_layout, 'Axis Ticks: ', 4, 0)
+        self.Ticks_Inset = self.add_combo(inset_layout, Overlay_options, 4, 1, 1)
+        self.add_label(inset_layout, 'X-axis multiple: ', 5, 0)
+        self.x_axis_tickmultiple_Inset = self.add_lineedit(inset_layout, '', 5, 1)
+        self.add_label(inset_layout, 'Min: ', 6, 0)
+        self.xminval_Inset = self.add_lineedit(inset_layout, '0', 6, 1)
+        self.add_label(inset_layout, 'Max: ', 6, 2)
+        self.xmaxval_Inset = self.add_lineedit(inset_layout, '1', 6, 3)
+        self.add_label(inset_layout, 'Y-axis multiple: ', 7, 0)
+        self.y_axis_tickmultiple_Inset = self.add_lineedit(inset_layout, '', 7, 1)
+        self.add_label(inset_layout, 'Min: ', 8, 0)
+        self.yminval_Inset = self.add_lineedit(inset_layout, '0', 8, 1)
+        self.add_label(inset_layout, 'Max: ', 8, 2)
+        self.ymaxval_Inset = self.add_lineedit(inset_layout, '1', 8, 3)
+        self.add_label(inset_layout, '', 9, 0)
+        
+            # Spines and Lines
+        self.add_label(inset_layout, 'Spine Line Style: ', 10, 0)
+        self.spine_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 10, 1, 0)
+        self.add_label(inset_layout, 'Zoom Line Style: ', 10, 2)
+        self.zoom_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 10, 3, 0)
+        
+        self.add_label(inset_layout, 'Upper Left: ', 11, 0)
+        self.upperleft_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 11, 1, 1)
+        self.add_label(inset_layout, 'Upper Right: ', 11, 2)
+        self.upperright_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 11, 3, 1)
+        self.add_label(inset_layout, 'Lower Left: ', 12, 0)
+        self.lowerleft_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 12, 1, 1)
+        self.add_label(inset_layout, 'Lower Right: ', 12, 2)
+        self.lowerright_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 12, 3, 1)
+        self.custom_inner_tabs.addTab(tab_inset, "Inset")
+        
+        # Initialize color customization
+        self.color_connect_signals()
+        self.on_category_changed("Custom")
+    
+    def MakeDataControlFrame(self, frame):
+        '''Frame for analysis functions'''
+        main_layout = QVBoxLayout(frame)
+        
+        # ---- Top Section
+        top_widget = QWidget()
+        top_layout = QGridLayout(top_widget)
+        main_layout.addWidget(top_widget)
+        
+        # ---- Notch Filter
+        self.add_label(top_layout, 'Apply Notch Filter: ', 0, 0)
+        self.apply_notch_filter = self.add_combo(top_layout, Overlay_options, 0, 1, 1)
+        self.add_label(top_layout, 'Frequencies: ', 1, 0)
+        self.freqs_for_notch_filter = self.add_lineedit(top_layout, '', 1, 1)
+        self.add_label(top_layout, '', 2, 0)
+        
+        # ---- Peak Finder & Analysis
+        self.add_label(top_layout, 'Peak Analysis: ', 3, 0)
+        self.AnalyzePeak_ = self.add_combo(top_layout, peak_analysis_options, 3, 1, 0)
+        self.add_label(top_layout, 'Prominence: ', 4, 0)
+        self.prominence_peak = self.add_lineedit(top_layout, '1e-2', 4, 1)
+        self.add_label(top_layout, 'Height: ', 4, 2)
+        self.height_peak = self.add_lineedit(top_layout, '1e-2', 4, 3)
+        self.add_label(top_layout, 'Oxidative Volt: ', 5, 0)
+        self.oxidative_baseline_voltage = self.add_lineedit(top_layout, '', 5, 1)
+        self.add_label(top_layout, 'Reductive Volt: ', 5, 2)
+        self.reductive_baseline_voltage = self.add_lineedit(top_layout, '', 5, 3)
+        self.add_label(top_layout, 'Peak Color: ', 6, 0)
+        self.peak_analysis_color = self.add_lineedit(top_layout, '#C44E52', 6, 1)
+        self.add_label(top_layout, 'Baseline Color: ', 6, 2)
+        self.baseline_analysis_color = self.add_lineedit(top_layout, '#55A868', 6, 3)
+        self.add_label(top_layout, 'Line Width: ', 7, 0)
+        self.baseline_analysis_line_width = self.add_lineedit(top_layout, '1', 7, 1)
+        self.add_label(top_layout, 'Baseline Color: ', 7, 2)
+        self.baseline_analysis_line_style = self.add_combo(top_layout, linestyle_str, 7, 3, 3)
+        self.add_label(top_layout, '', 8, 0)
+        
+        # ---- Integration Analysis
+        self.add_label(top_layout, 'Apply Integration: ', 9, 0)
+        self.apply_integration = self.add_combo(top_layout, Overlay_options, 9, 1, 1)
+        self.add_label(top_layout, 'Left Bound: ', 10, 0)
+        self.left_target = self.add_lineedit(top_layout, '0', 10, 1)
+        self.add_label(top_layout, 'Right Bound: ', 10, 2)
+        self.right_target = self.add_lineedit(top_layout, '1', 10, 3)
+        self.add_label(top_layout, 'Marker Style: ', 11, 0)
+        self.marker_style_int = self.add_combo(top_layout, marker_str, 11, 1, 1)
+        self.add_label(top_layout, 'Marker Color: ', 11, 2)
+        self.int_color = self.add_lineedit(top_layout, '#C44E52', 11, 3)
+        self.add_label(top_layout, 'Area Alpha: ', 12, 0)
+        self.int_alpha = self.add_lineedit(top_layout, '0.5', 12, 1)
+        self.add_label(top_layout, 'Area Color: ', 12, 2)
+        self.int_area_color = self.add_lineedit(top_layout, '#000000', 12, 3)
+        top_layout.setRowStretch(13, 1)  # Pushes controls cleanly to the top
+    
+    def MakeExportSettingsFrame(self, frame):
+        '''Frame for Exporting Plots'''
+        main_layout = QVBoxLayout(frame)
+        
+        # ---- Top Section
+        top_widget = QWidget()
+        top_layout = QGridLayout(top_widget)
+        main_layout.addWidget(top_widget)
+        
+        # Row 0: Presets (optional convenience for journal columns)
+        self.add_label(top_layout, "Size Preset: ", 0, 0)
+        self.export_preset_combo = self.add_combo(
+            top_layout,
+            ["Custom", "Square (4 x 4 in)", "ACS Single Col (3.33 x 2.5 in)", "ACS Double Col (7.0 x 4.5 in)", "Slide (8 x 6 in)"],
+            0, 1, 0
+        )
+        
+        # Row 1: Width & Height
+        self.add_label(top_layout, "Width: ", 1, 0)
+        self.plot_width = self.add_doublespinbox(top_layout, 4.0, 1, 1)
+
+        self.add_label(top_layout, "Height: ", 1, 2)
+        self.plot_height = self.add_doublespinbox(top_layout, 4.0, 1, 3)
+
+        # Row 2: Format & DPI
+        self.add_label(top_layout, "Format: ", 2, 0)
+        self.export_format_combo = self.add_combo(top_layout, Export_format_types, 2, 1, 0)
+
+        self.add_label(top_layout, "DPI: ", 2, 2)
+        self.export_dpi = QSpinBox()
+        self.export_dpi.setRange(72, 1200)
+        self.export_dpi.setSingleStep(50)
+        self.export_dpi.setValue(300)
+        top_layout.addWidget(self.export_dpi, 2, 3)
+        
+        self.add_label(top_layout, 'Transparent: ', 3, 0)
+        self.Transparency = self.add_combo(top_layout, Overlay_options, 3, 1, 1)
+        
+        top_layout.setRowStretch(5, 1)  # Pushes controls cleanly to the top
+        
+    # ---- Other functions        
+    def color_connect_signals(self):
+        self.category_combo.currentTextChanged.connect(self.on_category_changed)
+        self.cmap_combo.currentTextChanged.connect(self._emit_change)
+        
+        # When custom text changes or Reverse is toggled, refresh the icons AND emit!
+        self.custom_entry.editingFinished.connect(self._on_custom_or_reverse_changed)
+        self.reverse_chk.toggled.connect(self._on_custom_or_reverse_changed)
+        
+    def _on_custom_or_reverse_changed(self, *_):
+        """Refreshes the dropdown icons (so Custom/reversed icons update live) and emits."""
+        self.refresh_cmap_icons()
+        self._emit_change()
+
+    def refresh_cmap_icons(self):
+        """Updates the icons in cmap_combo without resetting the user's current selection."""
+        for i in range(self.cmap_combo.count()):
+            item_name = self.cmap_combo.itemText(i)
+            self.cmap_combo.setItemIcon(i, self.create_cmap_icon(item_name))
+
+    def on_category_changed(self, category: str):
+        self.cmap_combo.blockSignals(True)
+        self.cmap_combo.clear()
+        self.cmap_combo.setIconSize(QSize(64, 14))
+        
+        new_items = cmaps_data.get(category, [])
+        for item in new_items:
+            self.cmap_combo.addItem(self.create_cmap_icon(item), item)
+            
+        self.cmap_combo.blockSignals(False)
+
+        is_custom = (category == "Custom")
+        self.custom_entry.setEnabled(is_custom)
+        # Note: Reverse (_r) can now work on Custom and StyleFile too if you want!
+        # Or keep it disabled for Custom:
+        self.reverse_chk.setEnabled(not is_custom)
+
+        self._emit_change()
+
+    def parse_color_list(self, text: str) -> list:
+        colors = []
+        for token in text.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            try:
+                if token.startswith("("):
+                    val = ast.literal_eval(token)
+                else:
+                    val = token
+                to_rgba(val)  # Validate with matplotlib
+                colors.append(val)
+            except Exception as e:
+                print(f"Error parsing color '{token}': {e}")
+                return ['k']
+        return colors if colors else ['k']
+
+    def get_base_cmap(self, category: str, cmap_name: str):
+        """
+        Single source of truth for building the Matplotlib colormap object.
+        Used by BOTH the GUI icon generator and your plotter!
+        """
+        if category == "Custom":
+            colors = self.parse_color_list(self.custom_entry.text())
+            if cmap_name == "Single color":
+                base_cmap = ListedColormap([colors[0]], name="custom_single")
+            else:  # 'Manual list'
+                base_cmap = ListedColormap(colors, name="custom_list")
+
+        elif cmap_name == "Default":
+            prop_cycle = mpl.rcParams['axes.prop_cycle']
+            default_colors = prop_cycle.by_key()['color']
+            base_cmap = ListedColormap(default_colors, name="style_cycle_cmap")
+
+        else:
+            # Handle standard colormaps (and reverse flag if checked)
+            target_name = cmap_name
+            if self.reverse_chk.isChecked() and not target_name.endswith("_r"):
+                if f"{target_name}_r" in mpl.colormaps:
+                    target_name = f"{target_name}_r"
+            base_cmap = mpl.colormaps.get_cmap(target_name)
+
+        return base_cmap
+
+    def create_cmap_icon(self, cmap_name: str, width: int = 64, height: int = 14) -> QIcon:
+        """Generates a horizontal colorbar QIcon for ANY category (Standard, Custom, or Default)."""
+        category = self.category_combo.currentText()
+        try:
+            cmap = self.get_base_cmap(category, cmap_name)
+        except Exception:
+            return QIcon()
+
+        gradient = np.linspace(0, 1, width)
+        rgba = (cmap(gradient) * 255).astype(np.uint8)
+        rgba = np.repeat(rgba[np.newaxis, :, :], height, axis=0)
+        
+        # Keep reference to bytes buffer for QImage
+        data = rgba.tobytes()
+        qimg = QImage(data, width, height, width * 4, QImage.Format.Format_RGBA8888)
+        return QIcon(QPixmap.fromImage(qimg))
+
+    def _emit_change(self, *_):
+        category = self.category_combo.currentText()
+        cmap = self.cmap_combo.currentText()
+        raw_colors = self.parse_color_list(self.custom_entry.text())
+        
+        if self.reverse_chk.isChecked() and category not in ("Custom", "StyleFile"):
+            cmap = f"{cmap}_r"
+            
+        self.cmap_changed.emit(category, cmap, raw_colors)

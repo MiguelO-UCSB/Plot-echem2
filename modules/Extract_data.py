@@ -71,7 +71,7 @@ class extract_data():
                     print(f'\nPloting .txt file: {file.rsplit("/", 1)[-1]}')
                     NUM_SWEEPS = 1
                 
-                if len(get_col) == 5 and get_col[0] == 'time/s' and 'cycle number' in get_col:
+                if len(get_col) in (4, 5) and get_col[0] == 'time/s' and 'cycle number' in get_col:
                     Ts, Vs, Is, sweeps = extract.bio_data_norm(file)
                     print(f'\nPloting .txt file: {file.rsplit("/", 1)[-1]}')
                     NUM_SWEEPS = int(sweeps[-1])

@@ -14,8 +14,8 @@ from PyQt6.QtCore import Qt
 
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib import ticker as mpl_ticker
+from modules.Toolbar import CustomMplToolbar
 
 # ---- Shared Constants ----
 F_CONST = 96485.33212  # C/mol
@@ -110,7 +110,7 @@ class FTdataPopup(QDialog):
     def __init__(self, parent=None, echem_data=None):
         super().__init__(parent)
         self.setWindowTitle("Fourier Transform Data")
-        self.resize(900, 560)
+        self.resize(1200, 800)
         self.data = echem_data
 
         self._init_ui()
@@ -126,27 +126,18 @@ class FTdataPopup(QDialog):
         left_widget.setMaximumWidth(320)
 
         # Top Action & Peak Finding Section
-        top_grid = QGridLayout()
-        btn_redraw = QPushButton("Redraw")
-        btn_redraw.clicked.connect(self.redraw)
-        btn_save = QPushButton("Save")
-        btn_save.clicked.connect(self.save)
-        top_grid.addWidget(btn_redraw, 0, 0)
-        top_grid.addWidget(btn_save, 0, 1)
+        peak_group = QGroupBox("Find Peak Parameters")
+        top_grid = QGridLayout(peak_group)
 
-        hdr = QLabel("Find Peak Parameters")
-        hdr.setFont(make_bold_font())
-        top_grid.addWidget(hdr, 1, 0, 1, 2)
-
-        top_grid.addWidget(QLabel("Prominence:"), 2, 0, Qt.AlignmentFlag.AlignRight)
+        top_grid.addWidget(QLabel("Prominence:"), 0, 0, Qt.AlignmentFlag.AlignRight)
         self.prominence = QLineEdit("0.1")
-        top_grid.addWidget(self.prominence, 2, 1)
+        top_grid.addWidget(self.prominence, 0, 1)
 
-        top_grid.addWidget(QLabel("Distance:"), 3, 0, Qt.AlignmentFlag.AlignRight)
+        top_grid.addWidget(QLabel("Distance:"), 1, 0, Qt.AlignmentFlag.AlignRight)
         self.distance = QLineEdit("10")
-        top_grid.addWidget(self.distance, 3, 1)
+        top_grid.addWidget(self.distance, 1, 1)
 
-        left_layout.addLayout(top_grid)
+        left_layout.addWidget(peak_group)
 
         # Inner Tabs (Axis & Export)
         tabs = QTabWidget()
@@ -224,14 +215,23 @@ class FTdataPopup(QDialog):
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
 
-        self.fig2 = Figure(figsize=(5, 4), dpi=100, constrained_layout=True)
+        self.fig2 = Figure(figsize=(4, 4), dpi=140)
         self.ax_fft = self.fig2.add_subplot(111)
         self.canvas = FigureCanvas(self.fig2)
-        self.toolbar = NavigationToolbar(self.canvas, self)
-
+        self.toolbar = CustomMplToolbar(self.canvas, self,
+                                   refresh_callback=self.redraw,
+                                   toggle_dark_callback=self.set_dark_mode,)
+        
         right_layout.addWidget(self.toolbar)
         right_layout.addWidget(self.canvas)
-
+        
+        # Match the main plotter's current dark mode state on open
+        initial_dark = False
+        if self.parent() is not None and hasattr(self.parent(), "EchemFig"):
+            initial_dark = getattr(self.parent().EchemFig, "is_dark_fig", False)
+        self.is_dark_fig = initial_dark
+        self.toolbar.dark_action.setChecked(initial_dark)
+        
         main_layout.addWidget(left_widget)
         main_layout.addWidget(right_widget, stretch=1)
 
@@ -245,7 +245,7 @@ class FTdataPopup(QDialog):
             print("Error: No data available for Fourier Transform.")
             return
         print("Fourier Transform Plot Redrawn")
-        self.ax_fft.clear()
+        self.ax_fft.cla()
         self.draw()
 
     def draw(self):
@@ -279,13 +279,23 @@ class FTdataPopup(QDialog):
             div_c = 1.0
 
         scaled_fft = fft_vals / div_c
-        self.ax_fft.plot(freqs, scaled_fft, lw=2, color='k')
+        self.ax_fft.plot(freqs, scaled_fft, lw=2)
         self.find_peaks_and_annotate(freqs, scaled_fft)
 
         self.ax_fft.set_xlabel(self.xlabel.text())
         self.ax_fft.set_ylabel(self.ylabel.text())
         self.update_plotlim()
+        # Re-apply theme colors so labels/ticks/spines match Light or Dark mode
+        self._apply_theme()
+
+        # Prevent ticks and axis labels from clipping off the canvas
+        self.fig2.tight_layout()
         self.canvas.draw_idle()
+
+        # Reset the toolbar's Home view to the newly drawn FFT limits
+        if hasattr(self, "toolbar"):
+            self.toolbar.update()
+            self.toolbar.push_current()
 
     def update_plotlim(self):
         xmin, xmax = self.echem_xminval.text().strip(), self.echem_xmaxval.text().strip()
@@ -340,7 +350,7 @@ class FTdataPopup(QDialog):
             return
 
         deduped = []
-        min_step = 10
+        min_step = 1
         current_group = [peaks1[0]]
         for i in range(1, len(peaks1)):
             if freqs_fil[peaks1[i]] - freqs_fil[current_group[-1]] <= min_step:
@@ -354,15 +364,24 @@ class FTdataPopup(QDialog):
 
         self.ax_fft.plot(
             freqs_fil[deduped], np.abs(ft_V_fil)[deduped],
-            color='r', marker='o', markersize=3, linewidth=0
+            color='r', marker='o', markersize=5, linewidth=0, zorder=5
         )
-
+        
+        text_color = "#e0e0e0" if getattr(self, "is_dark_fig", False) else "#000000"
+        
         for idx in deduped:
-            if freqs_fil[idx] < 60:
-                self.ax_fft.text(
-                    freqs_fil[idx] + 1, abs(ft_V_fil[idx]),
+            # Remove or raise the 60 Hz limit if you want to label 60 Hz / 120 Hz noise peaks
+            if freqs_fil[idx] <= 60:
+                self.ax_fft.annotate(
                     f"{round(freqs_fil[idx], 2)} Hz",
-                    ha='left', size=12, rotation='horizontal'
+                    xy=(freqs_fil[idx], abs(ft_V_fil[idx])),
+                    xytext=(5, 3),                    # 5 px right, 3 px up (scale-independent)
+                    textcoords="offset points",
+                    ha="left",
+                    va="bottom",
+                    fontsize=11,
+                    color=text_color,
+                    clip_on=True,                     # Hides label cleanly when outside xlim/ylim
                 )
 
     def save(self):
@@ -384,6 +403,47 @@ class FTdataPopup(QDialog):
 
         self.fig2.savefig(path, transparent=transparency, dpi=dpi_val, format=fmt)
         print(f"Plot exported as {fmt} to {path}")
+    
+    def set_dark_mode(self, enabled: bool):
+        """Called by CustomMplToolbar's dark_action toggle."""
+        self.is_dark_fig = enabled
+        self._apply_theme()
+        self.canvas.draw_idle()
+
+    def _apply_theme(self):
+        """Applies light or dark colors to the FFT figure and axes."""
+        if self.is_dark_fig:
+            fig_bg = "#1e1e1e"
+            ax_bg = "#1e1e1e"
+            fg_color = "#e0e0e0"
+        else:
+            fig_bg = "#ffffff"
+            ax_bg = "#ffffff"
+            fg_color = "#000000"
+
+        self.fig2.patch.set_facecolor(fig_bg)
+
+        for ax in self.fig2.axes:
+            ax.set_facecolor(ax_bg)
+            ax.title.set_color(fg_color)
+            ax.xaxis.label.set_color(fg_color)
+            ax.yaxis.label.set_color(fg_color)
+            ax.tick_params(axis="both", which="both", colors=fg_color, labelcolor=fg_color)
+
+            for spine in ax.spines.values():
+                spine.set_edgecolor(fg_color)
+            
+            for txt in ax.texts:
+                txt.set_color(fg_color)
+                
+            leg = ax.get_legend()
+            if leg is not None:
+                leg.get_frame().set_facecolor(ax_bg)
+                leg.get_frame().set_edgecolor(fg_color)
+                for txt in leg.get_texts():
+                    txt.set_color(fg_color)
+                if leg.get_title() is not None:
+                    leg.get_title().set_color(fg_color)
 
 
 # =====================================================================

@@ -2,7 +2,8 @@ import os
 import sys
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QGridLayout, QLabel,
                              QCheckBox, QDoubleSpinBox, QSpinBox, QComboBox,
-                             QLineEdit, QPushButton, QTabWidget, QHBoxLayout)
+                             QLineEdit, QPushButton, QTabWidget, QHBoxLayout,
+                             QGroupBox)
 from PyQt6.QtCore import Qt, pyqtSignal
 import numpy as np
 import matplotlib as mpl
@@ -452,39 +453,47 @@ class GUISetupMethods():
         
         # ---- Color Frame
         # 1. Category Dropdown (replaces first OptionMenu)
-        self.add_label(top_layout, 'Category: ', 0, 0)
-        self.category_combo = self.add_combo(top_layout, cmaps_data.keys(), 0, 1, 0)
+        color_group = QGroupBox("Colormaps")
+        color_grid = QGridLayout(color_group)
+        
+        self.add_label(color_grid, 'Category: ', 0, 0)
+        self.category_combo = self.add_combo(color_grid, cmaps_data.keys(), 0, 1, 0)
 
         # 2. Colormap Dropdown (replaces second OptionMenu)
-        self.add_label(top_layout, 'Cmap: ', 0, 2)
-        self.cmap_combo = self.add_combo(top_layout, '', 0, 3, 0)
+        self.add_label(color_grid, 'Cmap: ', 0, 2)
+        self.cmap_combo = self.add_combo(color_grid, '', 0, 3, 0)
 
         # 3. Custom Colors Input (replaces Entry + StringVar)
-        self.custom_entry = self.add_lineedit(top_layout, '#4C72B0, #55A868, #C44E52, #8172B2, #CCB974, #64B5CD', 1, 3)
+        self.custom_entry = self.add_lineedit(color_grid, '#4C72B0, #55A868, #C44E52, #8172B2, #CCB974, #64B5CD', 1, 3)
         
-        self.add_label(top_layout, 'Min: ', 2, 0)
-        self.echem_cmap_minval = self.add_doublespinbox(top_layout, 0, 2, 1, min_val=0, max_val=1, step=0.05, suffix="")
+        self.add_label(color_grid, 'Min: ', 2, 0)
+        self.echem_cmap_minval = self.add_doublespinbox(color_grid, 0, 2, 1, min_val=0, max_val=1, step=0.05, suffix="")
         self.echem_cmap_minval.setToolTip(
             "Truncate the colormap from 0 to 1")
         
-        self.add_label(top_layout, 'Max: ', 2, 2)
-        self.echem_cmap_maxval = self.add_doublespinbox(top_layout, 1, 2, 3, min_val=0, max_val=1, step=0.05, suffix="")
+        self.add_label(color_grid, 'Max: ', 2, 2)
+        self.echem_cmap_maxval = self.add_doublespinbox(color_grid, 1, 2, 3, min_val=0, max_val=1, step=0.05, suffix="")
         self.echem_cmap_maxval.setToolTip(
             "Truncate the colormap from 0 to 1")
         
         self.reverse_chk = QCheckBox("Reverse Cmap")
-        top_layout.addWidget(self.reverse_chk, 1, 1)
+        color_grid.addWidget(self.reverse_chk, 1, 1)
         
-        self.add_label(top_layout, '', 3, 0)
-        self.add_label(top_layout, 'Custom Axis Labels', 4, 0)
-        self.add_label(top_layout, 'X-axis: ', 5, 0)
-        self.x_custom_label = self.add_lineedit(top_layout, '', 5, 1)
+        top_layout.addWidget(color_group)
+        
+        labels_group = QGroupBox("Custom Axis Labels")
+        label_grid = QGridLayout(labels_group)
+        
+        self.add_label(label_grid, 'X-axis: ', 5, 0)
+        self.x_custom_label = self.add_lineedit(label_grid, '', 5, 1)
         self.x_custom_label.setToolTip(
             "Set custom label for x axis")
-        self.add_label(top_layout, 'Y-axis: ', 5, 2)
-        self.y_custom_label = self.add_lineedit(top_layout, '', 5, 3)
+        self.add_label(label_grid, 'Y-axis: ', 5, 2)
+        self.y_custom_label = self.add_lineedit(label_grid, '', 5, 3)
         self.y_custom_label.setToolTip(
             "Set custom label for y axis")
+        
+        top_layout.addWidget(labels_group)
         
         # ---- Nested Tabs (Legend & Linestyle & Markers, Inset)
         self.custom_inner_tabs = QTabWidget()
@@ -512,7 +521,7 @@ class GUISetupMethods():
             "Change the fontsize of the labels")
         self.add_label(legend_layout, 'Handle Length: ', 4, 0)
         self.handle_length_legend = self.add_lineedit(legend_layout, '1.5', 4, 1)
-        self.fontsize_for_legend.setToolTip(
+        self.handle_length_legend.setToolTip(
             "Change the handle length of the labels"
             "\nExample: 0 (no handle)")
         legend_layout.setRowStretch(5, 1)  # Pushes controls cleanly to the top

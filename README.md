@@ -1,16 +1,21 @@
 # Plot-echem2
-A Python graphical user interface designed to plot electrochemistry files for the Sepunaru lab.
+Python GUI 2.0 for plotting electrochemistry files for the Sepunaru lab.
 Installation
+
 Clone the repo from GitHub using Git or download the ZIP file.
 ```
   git clone https://github.com/MiguelO-UCSB/Plot-echem2
 
 ```
 Usage/Examples
-Open main.py in your favorite Python environment (Example: Spyder) or run with Anaconda Command Prompt.
+Open main.py in your favorite Python environment (Example: Spyder) or run it with Anaconda Command Prompt.
 Run the program in the environment.
-![App Screenshot](https://github.com/MiguelO-UCSB/Plot-echem/blob/main/assets/GUI_example.png?raw=true)
-Supported files:
+![App Screenshot](https://github.com/MiguelO-UCSB/Plot-echem2/blob/main/assets/GUI_example.png?raw=true)
+
+Supported files ('.txt', '.csv', '.mat', '.asc', '.xlsx', '.xls')
+
+Hard-coded file support:
+
 Biologic .txt
 
       Tab separated

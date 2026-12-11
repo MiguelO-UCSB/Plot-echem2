@@ -1,10 +1,13 @@
 import sys
 import os
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QStyle, 
-                             QHBoxLayout, QSplitter, QTextEdit, QLineEdit, QMenu, QFileDialog)
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+                             QStyle, QHBoxLayout, QSplitter, QTextEdit,
+                             QLineEdit, QMenu, QFileDialog, QComboBox,
+                             QSpinBox, QDoubleSpinBox, QCheckBox)
 from PyQt6.QtGui import (QAction, QIcon, QTextCursor, QColor, QPalette,
                          QImage, QPixmap, QPainter, QKeySequence)
-from PyQt6.QtCore import Qt, pyqtSignal, QObject, QTimer
+from PyQt6.QtCore import (Qt, pyqtSignal, QObject, QTimer, QMimeData,
+                          QByteArray, QSettings, QEventLoop)
 
 from modules.Extract_data import extract_data
 from modules.GUISetup import GUISetupMethods
@@ -16,15 +19,19 @@ from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as Navigation
 import random
 from pathlib import Path
 import io
+import numpy as np
+import json
+
+# TODO: General Improvements/Debugging
 
 # ---------------------------------------------------------------- config
 
-def resource_path(name):
+def resource_path(name: str) -> str:
     """Locate bundled data files in development and in a PyInstaller build."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    return base / name
+    return str(base / name)
 
-ICON_PATH = resource_path("assets/GUI logo.ico")
+ICON_PATH = resource_path("assets/GUI logo.png")
 
 class EmittingStream(QObject):
     """
@@ -52,9 +59,10 @@ class CustomMplToolbar(NavigationToolbar):
         self.refresh_callback = refresh_callback
         self.toggle_dark_callback = toggle_dark_callback
 
-        copy_icon = self.create_themed_icon("assets/clipboard.png")
-        refresh_icon = self.create_themed_icon("assets/refresh.png")
-        dark_icon = self.create_themed_icon("assets/night-mode.png")
+        copy_icon = self.create_themed_icon(resource_path("assets/clipboard.png"))
+        refresh_icon = self.create_themed_icon(resource_path("assets/refresh.png"))
+        dark_icon = self.create_themed_icon(resource_path("assets/night-mode.png"))
+        measure_icon = self.create_themed_icon(resource_path("assets/ruler.png"))
 
         # 1. Create the QActions directly (do NOT call self.addAction() first)
         refresh_action = QAction(refresh_icon, "Refresh", self)
@@ -70,6 +78,11 @@ class CustomMplToolbar(NavigationToolbar):
         self.dark_action.setToolTip("Toggle figure dark mode")
         self.dark_action.setCheckable(True)
         self.dark_action.toggled.connect(self._on_dark_toggled)
+        
+        self.measure_action = QAction(measure_icon, "Measure Δ", self)
+        self.measure_action.setToolTip("Click two points on the plot to measure ΔX and ΔY (Right-click to clear)")
+        self.measure_action.setCheckable(True)
+        self.measure_action.toggled.connect(self._on_measure_toggled)
 
         # 2. Grab the original toolbar actions before inserting anything
         existing_actions = self.actions()
@@ -84,6 +97,15 @@ class CustomMplToolbar(NavigationToolbar):
         self.insertSeparator(home_action)          # Optional divider between Refresh and Home
         self.insertAction(spacer_action, copy_action)
         self.insertAction(copy_action, self.dark_action)
+        self.insertAction(self.dark_action, self.measure_action)
+        
+        # Enable scroll-wheel zooming when the magnifying glass is active
+        self.canvas.mpl_connect("scroll_event", self._on_scroll)
+        
+        # Delta measurement state
+        self._measure_points = []
+        self._measure_artists = []
+        self.canvas.mpl_connect("button_press_event", self._on_measure_click)
     
     def create_themed_icon(self, image_path: str) -> QIcon:
         """
@@ -124,8 +146,13 @@ class CustomMplToolbar(NavigationToolbar):
             buf = io.BytesIO()
             fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
             
-            qimg = QImage.fromData(buf.getvalue(), "PNG")
-            QApplication.clipboard().setImage(qimg)
+            png_bytes = buf.getvalue()
+            qimg = QImage.fromData(png_bytes, "PNG")
+            
+            mime = QMimeData()
+            mime.setImageData(qimg)
+            mime.setData("image/png", QByteArray(png_bytes))
+            QApplication.clipboard().setMimeData(mime)
             print(f"Figure copied to clipboard ({target_w} x {target_h} in @ {dpi} DPI).")
         finally:
             fig.set_size_inches(orig_size)
@@ -139,6 +166,133 @@ class CustomMplToolbar(NavigationToolbar):
     def _on_dark_toggled(self, is_dark: bool):
         if self.toggle_dark_callback is not None:
             self.toggle_dark_callback(is_dark)
+            
+    def _on_scroll(self, event):
+        """Zooms in/out around the cursor when the toolbar's Zoom tool is toggled on."""
+        zoom_action = self._actions.get("zoom")
+        if zoom_action is None or not zoom_action.isChecked():
+            return
+
+        ax = event.inaxes
+        if ax is None or event.xdata is None or event.ydata is None:
+            return
+
+        base_scale = 1.2
+        if event.button == "up":
+            scale_factor = 1.0 / base_scale  # Zoom in
+        elif event.button == "down":
+            scale_factor = base_scale        # Zoom out
+        else:
+            return
+
+        ax.set_xlim(self._zoom_range(ax.get_xlim(), event.xdata, scale_factor, ax.get_xscale() == "log"))
+        ax.set_ylim(self._zoom_range(ax.get_ylim(), event.ydata, scale_factor, ax.get_yscale() == "log"))
+        self.canvas.draw_idle()
+
+    @staticmethod
+    def _zoom_range(lim, center, scale, is_log=False):
+        """Computes new axis limits anchored at the cursor (supports both linear and log axes)."""
+        lo, hi = lim
+        if is_log and lo > 0 and hi > 0 and center > 0:
+            lo_l, hi_l, c_l = np.log10(lo), np.log10(hi), np.log10(center)
+            new_lo = 10 ** (c_l - (c_l - lo_l) * scale)
+            new_hi = 10 ** (c_l + (hi_l - c_l) * scale)
+            return new_lo, new_hi
+
+        new_lo = center - (center - lo) * scale
+        new_hi = center + (hi - center) * scale
+        return new_lo, new_hi
+    
+    def _on_measure_toggled(self, checked: bool):
+        if checked:
+            # Deactivate Zoom or Pan so left-clicks don't start dragging a box
+            if self._actions.get("zoom") and self._actions["zoom"].isChecked():
+                self.zoom()
+            if self._actions.get("pan") and self._actions["pan"].isChecked():
+                self.pan()
+            print("Measure Δ active: Left-click two points on the plot (Right-click to clear).")
+        else:
+            self._clear_measure_artists()
+
+    def _clear_measure_artists(self):
+        for artist in self._measure_artists:
+            try:
+                artist.remove()
+            except Exception:
+                pass
+        self._measure_artists.clear()
+        self._measure_points.clear()
+        self.canvas.draw_idle()
+
+    @staticmethod
+    def _snap_to_nearest_point(ax, x_click: float, y_click: float):
+        """Snaps the click to the closest visible data point in screen pixels (within 15 px)."""
+        best_dist = 15.0  # Pixel snap radius
+        snapped = (x_click, y_click)
+        click_px = ax.transData.transform((x_click, y_click))
+
+        for line in ax.get_lines():
+            if not line.get_visible():
+                continue
+            xdata = np.asarray(line.get_xdata(), dtype=float)
+            ydata = np.asarray(line.get_ydata(), dtype=float)
+            if xdata.size == 0:
+                continue
+
+            pts_px = ax.transData.transform(np.column_stack([xdata, ydata]))
+            dists = np.hypot(pts_px[:, 0] - click_px[0], pts_px[:, 1] - click_px[1])
+            min_idx = int(np.argmin(dists))
+            if dists[min_idx] < best_dist:
+                best_dist = dists[min_idx]
+                snapped = (float(xdata[min_idx]), float(ydata[min_idx]))
+
+        return snapped
+
+    def _on_measure_click(self, event):
+        if not self.measure_action.isChecked() or event.inaxes is None:
+            return
+
+        # Right-click clears the current measurement
+        if event.button == 3:
+            self._clear_measure_artists()
+            return
+
+        if event.button != 1 or event.xdata is None or event.ydata is None:
+            return
+
+        # If two points are already plotted, a 3rd click starts a fresh measurement
+        if len(self._measure_points) >= 2:
+            self._clear_measure_artists()
+
+        ax = event.inaxes
+        x_pt, y_pt = self._snap_to_nearest_point(ax, event.xdata, event.ydata)
+        self._measure_points.append((x_pt, y_pt))
+
+        # Draw marker (preserve current axis limits so autoscale doesn't jump)
+        xlim, ylim = ax.get_xlim(), ax.get_ylim()
+        marker, = ax.plot(x_pt, y_pt, marker="x", markersize=9, markeredgewidth=2, color="#ff5555", zorder=10)
+        self._measure_artists.append(marker)
+
+        if len(self._measure_points) == 1:
+            print(f"Point 1: X = {x_pt:.4g}, Y = {y_pt:.4g}")
+        elif len(self._measure_points) == 2:
+            (x1, y1), (x2, y2) = self._measure_points
+            dx = x2 - x1
+            dy = y2 - y1
+            slope_str = f", Slope (ΔY/ΔX) = {dy / dx:.4g}" if dx != 0 else ""
+
+            # Draw dashed connecting segment between P1 and P2
+            seg, = ax.plot([x1, x2], [y1, y2], linestyle="--", linewidth=1.2, color="#ff5555", zorder=9)
+            self._measure_artists.append(seg)
+
+            print(
+                f"Point 2: X = {x2:.4g}, Y = {y2:.4g} | "
+                f"ΔX = {dx:.4g}, ΔY = {dy:.4g}{slope_str}"
+            )
+
+        ax.set_xlim(xlim)
+        ax.set_ylim(ylim)
+        self.canvas.draw_idle()
         
         
 class MainWindow(QMainWindow, GUISetupMethods, extract_data):
@@ -149,8 +303,8 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         super().__init__()
         self.setWindowTitle("Plot echem! (PyQt6 Edition)")
         self.resize(1600, 800)
-        if ICON_PATH.exists():
-            self.setWindowIcon(QIcon(str(ICON_PATH)))
+        if os.path.exists(ICON_PATH):
+            self.setWindowIcon(QIcon(ICON_PATH))
 
         # 1. Setup Menu Bar
         self.popups = Popup_Generator()
@@ -168,6 +322,9 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         # Create the horizontal splitter (Left: Controls, Right: Plot)
         self.top_splitter = QSplitter(Qt.Orientation.Horizontal)
         
+        # Allow drag-and-drop loading
+        self.setAcceptDrops(True)
+        
         # ---- Left Panel (Controls) ----
         self.left_panel = QWidget()
         self.left_layout = QVBoxLayout(self.left_panel)
@@ -183,7 +340,6 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         # POPULATE THE CONTAINERS using inherited methods from GUISetupMethods
         self.MakePlotParamsFrame(params_widget)
         self.MakePlotTypeFrame(tabs_widget)
-        # TODO: Add ScrollArea and TabWidgets here later
         
         # ---- Right Panel (EchemFrame / Plot) ----
         self.right_panel = QWidget()
@@ -191,17 +347,17 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         
         # Create the maptlotlib FigureCanvas object,
         # which defines a single set of axes as self.ax.
-        self.canvas = MplCanvas(self, width=4, height=4, dpi=100)
+        self.canvas = MplCanvas(self, width=4, height=4, dpi=140)
         
         # Initialize EchemFig by passing the canvas figure and self (as GUI)
         self.EchemFig = EchemFig(self.canvas.fig, self)
             
         # Create toolbar, passing canvas as first parament, parent (self, the MainWindow) as second.
-        toolbar = CustomMplToolbar(self.canvas, self,
+        self.toolbar = CustomMplToolbar(self.canvas, self,
                                    refresh_callback=self.EchemFig.update_plot,
                                    toggle_dark_callback=self.EchemFig.set_dark_mode,)
 
-        self.right_layout.addWidget(toolbar)
+        self.right_layout.addWidget(self.toolbar)
         self.right_layout.addWidget(self.canvas)
         
         self._connect_signals()
@@ -216,14 +372,19 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         # ---- Console Frame ----
         console_widget = QWidget()
         console_layout = QVBoxLayout(console_widget)
-        
+
         self.console_output = QTextEdit()
         self.console_output.setReadOnly(True)
-        self.console_input = QLineEdit()
-        self.console_input.returnPressed.connect(self._on_enter)
-        
+        self.console_entry = QLineEdit()
+        self.console_entry.setPlaceholderText("Console input...")
+        self.console_entry.returnPressed.connect(self._on_enter)
+
         console_layout.addWidget(self.console_output)
-        console_layout.addWidget(self.console_input)
+        console_layout.addWidget(self.console_entry)
+
+        # State for blocking console_input() calls
+        self._input_loop = None
+        self._last_console_text = ""
 
         # Add splitters to main layout
         main_splitter.addWidget(self.top_splitter)
@@ -233,14 +394,11 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         # 3. Redirect stdout to the console
         sys.stdout = EmittingStream()
         sys.stdout.textWritten.connect(self.normalOutputWritten)
+        
+        self.settings = QSettings("EchemPlotter", "PlotEchem")
+        self._restore_preferences()
 
         print("GUI Initialized. Ready to plot.")
-    
-    def on_cmap_updated(self, category: str, cmap: str, custom_colors: list):
-        """Slot that receives the custom signal whenever colormap settings change."""
-        print(f"Plotting with Category: {category} | Cmap: {cmap} | Custom: {custom_colors}")
-        # Trigger a plot redraw if desired:
-        # self.update_plot()
     
     def setup_menus(self):
         menubar = self.menuBar()
@@ -270,6 +428,15 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         export_action.triggered.connect(self.handle_export_figure)
         export_action.setShortcut(QKeySequence("Ctrl+S"))
         file_menu.addAction(export_action)
+        
+        file_menu.addSeparator()
+        save_preset_action = QAction("Save Plot Preset (.json)...", self)
+        save_preset_action.triggered.connect(self.save_plot_preset)
+        file_menu.addAction(save_preset_action)
+
+        load_preset_action = QAction("Load Plot Preset (.json)...", self)
+        load_preset_action.triggered.connect(self.load_plot_preset)
+        file_menu.addAction(load_preset_action)
 
         # Extra Tools Menu
         tools_menu = menubar.addMenu('Extra Tools')
@@ -337,11 +504,31 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         self.console_output.insertPlainText(text)
         self.console_output.ensureCursorVisible()
 
+    def console_input(self, prompt: str = "") -> str:
+        """Prints a prompt and waits for the user to press Enter without freezing the GUI."""
+        if prompt:
+            print(prompt, end="")
+
+        self._last_console_text = ""
+        self.console_entry.setPlaceholderText("Waiting for input — type and press Enter...")
+        self.console_entry.setFocus()
+
+        # Spin a local event loop until _on_enter() calls quit()
+        self._input_loop = QEventLoop()
+        self._input_loop.exec()
+        self._input_loop = None
+
+        self.console_entry.setPlaceholderText("Console input...")
+        return self._last_console_text
+
     def _on_enter(self):
-        text = self.console_input.text()
+        text = self.console_entry.text()
         print(f">> {text}")
-        self.console_input.clear()
-        # Handle input capture logic here
+        self.console_entry.clear()
+
+        if self._input_loop is not None and self._input_loop.isRunning():
+            self._last_console_text = text
+            self._input_loop.quit()
     
     def _connect_signals(self):
         # Connect your Colormap signals directly to EchemFig!
@@ -424,16 +611,19 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             self.plot_width.setValue(w)
             self.plot_height.setValue(h)
             
-    def openFolder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Select Directory")
+    def openFolder(self, path=None):
+        if not isinstance(path, str) or not path:
+            folder = QFileDialog.getExistingDirectory(self,
+                                                      "Select Directory", self._get_last_dir())
+        else:
+            folder = path
+            
         if folder:
             print(f"Selected folder: {folder}")
             try:
                 extracted_data, file_max = self.read_file(folder, True, self)
             except TypeError:
-                print('test')
                 return
-            # print(file_max, extracted_data[0], extracted_data[1])
             
             if len(extracted_data) == 0:
                 print('Error: No file .txt, .csv, .mat, .asc')
@@ -446,11 +636,18 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         else:
             print('Error: Folder not chosen')
 
-    def openFile(self):
-        file, _ = QFileDialog.getOpenFileName(self, "Open File", None,
-                                              "All files (*);; Biologic/Autolab files (*.txt);; SECCM files (*.csv);; HEKA files (*.asc *.mat)")
+    def openFile(self, path=None):
+        if not isinstance(path, str) or not path:
+            file, _ = QFileDialog.getOpenFileName(self, "Open Data File",
+                                                  self._get_last_dir(),
+                                              "All Supported (*.txt *.csv *.xlsx *.mat *.asc);;Biologic/Autolab files (*.txt);;HEKA files (*.asc *.mat);;All files (*)")
+        else:
+            file = path
+            
         if file:
             print(f"Selected file: {file}")
+            
+            self._save_last_dir(os.path.dirname(file))
             
             Overlay = (self.overlay_combo.currentText() == "True")
             if Overlay == True:
@@ -509,8 +706,145 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             return
         self.popups.get(self, "FT_data", data=self.EchemFig.ax)
     
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        urls = event.mimeData().urls()
+        if not urls:
+            return
+
+        path = urls[0].toLocalFile()
+        if not path:
+            return
+
+        if os.path.isdir(path):
+            self._save_last_dir(path)
+            self.openFolder(path)
+        elif os.path.isfile(path):
+            self._save_last_dir(os.path.dirname(path))
+            self.openFile(path)
+    
+    def _get_last_dir(self) -> str:
+        return self.settings.value("paths/last_dir", "", type=str)
+
+    def _save_last_dir(self, directory: str):
+        if directory and os.path.isdir(directory):
+            self.settings.setValue("paths/last_dir", directory)
+
+    def _restore_preferences(self):
+        # Export settings
+        if hasattr(self, "plot_width"):
+            self.plot_width.setValue(self.settings.value("export/width", 4.0, type=float))
+        if hasattr(self, "plot_height"):
+            self.plot_height.setValue(self.settings.value("export/height", 4.0, type=float))
+        if hasattr(self, "export_dpi"):
+            self.export_dpi.setValue(self.settings.value("export/dpi", 300, type=int))
+        if hasattr(self, "export_format_combo"):
+            fmt = self.settings.value("export/format", "png", type=str)
+            idx = self.export_format_combo.findText(fmt)
+            if idx >= 0:
+                self.export_format_combo.setCurrentIndex(idx)
+
+        # Last loaded .mplstyle file
+        style_path = self.settings.value("style/mplstyle_path", "", type=str)
+        if style_path and os.path.exists(style_path):
+            self.EchemFig.load_style_file(style_path)
+
+        # Dark figure toggle
+        is_dark = self.settings.value("style/dark_fig", False, type=bool)
+        if hasattr(self, "toolbar") and hasattr(self.toolbar, "dark_action"):
+            self.toolbar.dark_action.setChecked(is_dark)
+    
+    def save_plot_preset(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Plot Preset", self._get_last_dir(), "JSON Preset (*.json)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+
+        preset = {}
+        for name, widget in self.__dict__.items():
+            if isinstance(widget, QLineEdit):
+                preset[name] = widget.text()
+            elif isinstance(widget, QComboBox):
+                preset[name] = widget.currentText()
+            elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+                preset[name] = widget.value()
+            elif isinstance(widget, QCheckBox):
+                preset[name] = widget.isChecked()
+
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(preset, f, indent=2)
+        print(f"Plot preset saved to {os.path.basename(path)}")
+
+    def load_plot_preset(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Plot Preset", self._get_last_dir(), "JSON Preset (*.json)"
+        )
+        if not path:
+            return
+
+        with open(path, "r", encoding="utf-8") as f:
+            preset = json.load(f)
+        
+        # 1. Restore dependent parent dropdowns first (signals UNBLOCKED so child combos repopulate)
+        if "category_combo" in preset and hasattr(self, "category_combo"):
+            idx = self.category_combo.findText(str(preset["category_combo"]))
+            if idx >= 0:
+                self.category_combo.setCurrentIndex(idx)
+
+        # 2. Skip runtime/session widgets that shouldn't be overwritten by a style preset
+        skip_widgets = {"console_entry", "fig2ptselection_combo", "category_combo"}
+        
+        for name, val in preset.items():
+            widget = getattr(self, name, None)
+            if widget is None:
+                continue
+            widget.blockSignals(True)  # Prevent triggering update_plot() on every single field
+            try:
+                if isinstance(widget, QLineEdit):
+                    widget.setText(str(val))
+                elif isinstance(widget, QComboBox):
+                    idx = widget.findText(str(val))
+                    if idx >= 0:
+                        widget.setCurrentIndex(idx)
+                elif isinstance(widget, QSpinBox):
+                    widget.setValue(int(val))
+                elif isinstance(widget, QDoubleSpinBox):
+                    widget.setValue(float(val))
+                elif isinstance(widget, QCheckBox):
+                    widget.setChecked(bool(val))
+            finally:
+                widget.blockSignals(False)
+
+        print(f"Plot preset loaded from {os.path.basename(path)}")
+        self.EchemFig.update_plot()
+        
     def closeEvent(self, event):
-        """Handle window close."""
+        """Automatically saves preferences when the user closes the window."""
+        if self._input_loop is not None and self._input_loop.isRunning():
+            self._last_console_text = ""
+            self._input_loop.quit()
+            
+        if hasattr(self, "plot_width"):
+            self.settings.setValue("export/width", self.plot_width.value())
+        if hasattr(self, "plot_height"):
+            self.settings.setValue("export/height", self.plot_height.value())
+        if hasattr(self, "export_dpi"):
+            self.settings.setValue("export/dpi", self.export_dpi.value())
+        if hasattr(self, "export_format_combo"):
+            self.settings.setValue("export/format", self.export_format_combo.currentText())
+
+        if getattr(self.EchemFig, "user_style_path", None):
+            self.settings.setValue("style/mplstyle_path", self.EchemFig.user_style_path)
+        self.settings.setValue("style/dark_fig", getattr(self.EchemFig, "is_dark_fig", False))
+        
         sys.stdout = sys.__stdout__
         super().closeEvent(event)
 

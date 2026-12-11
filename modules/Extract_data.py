@@ -5,388 +5,270 @@ import os
 import traceback
 import pandas as pd
 
+from PyQt6.QtWidgets import QDialog, QInputDialog
+
+from modules.Popups import ColumnMapperDialog
+
 '''
 If multiple files to plot, add them to data folder and set Muti_files to True
 '''
 
-class extract_data():
+class extract_data:
     def __init__(self):
-        return
-        
+        self._folder_manual_mapping = None
+
     def read_file(self, folder, MF, GUI):
-        # Local reference to GUI object
         self.GUI = GUI
-        
-        # ---- One File only
-        Multi_files = MF
-        if Multi_files == False:
-            file = folder
-            Ts = None
-            freq = None
-            if file.endswith('.txt'):
-                get_col = list(pd.read_csv(file, sep='\t', nrows=1 ).columns)
-                if len(get_col) == 1:
-                    get_col = list(pd.read_csv(file, sep=';', nrows=1 ).columns)
-                # print(get_col)
-                
-                if get_col[0] == 'Index':
-                    freq, real_Z, imag_Z, abs_Z, phase = extract.autolab_data_PEIS(file, 'Raw')
-                    print(f'\nPloting Autolab EIS .txt file: {file.rsplit("/", 1)[-1]}')
-                
-                if get_col[0] == "Z' (Ω)":
-                    freq, real_Z, imag_Z, abs_Z, phase = extract.autolab_data_PEIS(file, 'Fit')
-                    print(f'\nPloting Autolab EIS fit .txt file: {file.rsplit("/", 1)[-1]}')
-                
-                if get_col[0] == "Potential applied (V)":
-                    Ts, Vs, Is, sweeps = extract.autolab_data_norm(file)
-                    print(f'\nPloting .txt file: {file.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = int(sweeps[-1])
-                    # NUM_SWEEPS = 1
-                    if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                        NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                    
-                if len(get_col) == 3 and get_col[0] == 'time/s':
-                    Ts, Vs, Is = extract.bio_data_OVP(file)
-                    print(f'\nPloting OCV .txt file: {file.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = 1
-                
-                if get_col[0] == 'freq/Hz':
-                    print(len(get_col))
-                    if len(get_col) == 6:
-                        freq, real_Z, imag_Z, abs_Z, phase = extract.bio_data_PEIS(file)
-                        NUM_SWEEPS = 1
-                    if len(get_col) == 7:
-                        freq, real_Z, imag_Z, abs_Z, phase, sweeps = extract.bio_data_PEIS_cycles(file)
-                        NUM_SWEEPS = int(sweeps[-1])
-                        if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                            NUM_SWEEPS = 1
-                    print(f'\nPloting EIS .txt file: {file.rsplit("/", 1)[-1]}')
-                
-                if len(get_col) == 4 and get_col[0] == 'time/s' and 'cycle number' not in get_col:
-                    if get_col[2] == 'I delta/A':
-                        Ts, Vs, Is = extract.bio_data_DPV(file)
-                    else:
-                        Ts, Vs, Is = extract.bio_data_no_cycle(file)
-                    print(f'\nPloting .txt file: {file.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = 1
-                
-                if len(get_col) in (4, 5) and get_col[0] == 'time/s' and 'cycle number' in get_col:
-                    Ts, Vs, Is, sweeps = extract.bio_data_norm(file)
-                    print(f'\nPloting .txt file: {file.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = int(sweeps[-1])
-                    if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                        NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                
-                if len(get_col) == 6 and get_col[0] == 'time/s':
-                    Ts, Vs, Is, sweeps = extract.bio_data_5norm(file)
-                    print(f'\nPloting .txt file: {file.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = int(sweeps[-1])
-                    # NUM_SWEEPS = 1
-                    if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                        NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                
-                try:
-                    with open(file, "r", encoding="latin1") as f:
-                                is_chi = any("Potential/V" in line and "Current/A" in line for line in f)
-                    
-                    if is_chi:
-                        Ts, Vs, Is, sweeps = extract.CHIPot_data_norm(file)
-                        print(f'\nPloting CHI .txt file: {file.rsplit("/", 1)[-1]}')
-    
-                        NUM_SWEEPS = int(sweeps[-1])
-                        if NUM_SWEEPS == 0:
-                            NUM_SWEEPS = 1
-    
-                        print(f"Number of cycles: {NUM_SWEEPS}")
-                
-                except Exception:
-                    print("ERROR loading file:")
-                    print(file)
-                    traceback.print_exc()
-                    
-                try:
-                    with open(file, "r", encoding="utf-8-sig") as f:
-                        is_otherpot = any(
-                            line.startswith("Index,")
-                            and "Potential (V)" in line
-                            and "Current" in line
-                            for line in f
-                        )
-                
-                    if is_otherpot:
-                        Ts, Vs, Is, sweeps = extract.otherpot_data_norm(file)
-                        print(f'\nPloting Other potentiostat .txt file: {file.rsplit("/", 1)[-1]}')
-                
-                        NUM_SWEEPS = int(sweeps[-1])
-                        if NUM_SWEEPS == 0:
-                            NUM_SWEEPS = 1
-                
-                        print(f"Number of cycles: {NUM_SWEEPS}")
-                
-                except Exception:
-                    print("ERROR loading Other potentiostat file:")
-                    print(file)
-                    traceback.print_exc()
-                
-            if file.endswith('.mat'):
-                while True:
-                    try:
-                        input_ = self.GUI.console_input('Input single series (integer) to plot\n>>\n')
-                        series_to_plot = list(map(float, input_.split()))
-                        if len(series_to_plot) > 1:
-                            print('Warning: multiple series detected... only plotting first.')
-                            break
-                        elif len(series_to_plot) == 1:
-                            break
-                    except ValueError:
-                        print(f'Invalid input "{input_}": Enter single integer value as series')
-                
-                series_to_plot = series_to_plot[0]
-                try:
-                    Ts, Vs, Is, sweeps = extract.matlab_iv_data(file, series_to_plot, False)
-                except TypeError:
-                    return None
-                print(f'\nPloting HEKA Series {int(series_to_plot)} from .mat file: {file.rsplit("/", 1)[-1]}')
-                NUM_SWEEPS = sweeps
-                if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                    NUM_SWEEPS = 1
-                print(f'Number of cycles: {NUM_SWEEPS}')
-                
-            if file.endswith('.asc'):
-                Ts, Vs, Is, sweeps = extract.heka_data(file)
-                print(f'\nPloting HEKA .asc file: {file.rsplit("/", 1)[-1]}')
-                NUM_SWEEPS = sweeps[-1]
-                if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                    NUM_SWEEPS = 1
-                print(f'Number of cycles: {NUM_SWEEPS}')
-                
-            if file.endswith('.csv'):
-                Ts, Vs, Is = extract.seccm_data(file)
-                print(f'\nPloting .csv file: {file.rsplit("/", 1)[-1]}')
-                NUM_SWEEPS = 1
-                
-            if Ts is not None:
-                ##Split file by number of sweeps
-                T, V, I = (np.array_split(Ts, NUM_SWEEPS),
-                           np.array_split(Vs, NUM_SWEEPS),
-                           np.array_split(Is, NUM_SWEEPS))
-                extracted_data = [T, V, I, NUM_SWEEPS, 0, 'Norm']
-                
-            if freq is not None:
-                freq, real_Z, imag_Z, abs_Z, phase = (np.array_split(freq, NUM_SWEEPS),
-                                                      np.array_split(real_Z, NUM_SWEEPS),
-                                                      np.array_split(imag_Z, NUM_SWEEPS),
-                                                      np.array_split(abs_Z, NUM_SWEEPS),
-                                                      np.array_split(phase, NUM_SWEEPS))
-                extracted_data = [freq, real_Z, imag_Z, abs_Z, phase, NUM_SWEEPS, 0, 'EIS']
-            
-            return extracted_data, 0
-        
-        # ---- Multiple Files
-        if Multi_files == True:
-            extracted_data = []
-            file_num = 0
-            
-            '''Biologic and Autolab files'''
-            bio_files = sorted([os.path.join(folder, file)
-                 for file in os.listdir(folder)
-                 if file.endswith('.txt')])
-            
-            bio_file_max = len(bio_files)
-            for f in bio_files:
-                Ts = None
-                freq = None
-                ## Column names for data frame to distinguish exported .txt file
-                get_col = list(pd.read_csv(f, sep='\t', nrows=1 ).columns)
-                if len(get_col) == 1:
-                    get_col = list(pd.read_csv(f, sep=';', nrows=1 ).columns)
-                # print(get_col)
-                
-                if get_col[0] == 'Index':
-                    freq, real_Z, imag_Z, abs_Z, phase = extract.autolab_data_PEIS(f, 'Raw')
-                    print(f'\nPloting Autolab EIS .txt file: {f.rsplit("/", 1)[-1]}')
-                
-                if get_col[0] == "Z' (Ω)":
-                    freq, real_Z, imag_Z, abs_Z, phase = extract.autolab_data_PEIS(f, 'Fit')
-                    print(f'\nPloting Autolab EIS fit .txt file: {f.rsplit("/", 1)[-1]}')
-                
-                if get_col[0] == "Potential applied (V)":
-                    Ts, Vs, Is, sweeps = extract.autolab_data_norm(f)
-                    print(f'\nPloting .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = int(sweeps[-1])
-                    # NUM_SWEEPS = 1
-                    if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                        NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                    
-                if len(get_col) == 3 and get_col[0] == 'time/s':
-                    Ts, Vs, Is = extract.bio_data_OVP(f)
-                    NUM_SWEEPS = 1
-                    print(f'\nPloting OCV .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                            
-                if get_col[0] == 'freq/Hz':
-                    if len(get_col) == 6:
-                        freq, real_Z, imag_Z, abs_Z, phase = extract.bio_data_PEIS(f)
-                        NUM_SWEEPS = 1
-                    if len(get_col) == 7:
-                        freq, real_Z, imag_Z, abs_Z, phase, sweeps = extract.bio_data_PEIS_cycles(f)
-                        NUM_SWEEPS = int(sweeps[-1])
-                        if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                            NUM_SWEEPS = 1
-                    print(f'\nPloting EIS .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                    
-                if len(get_col) == 4 and get_col[0] == 'time/s':
-                    if get_col[2] == 'I delta/A':
-                        Ts, Vs, Is = extract.bio_data_DPV(f)
-                    else:
-                        Ts, Vs, Is = extract.bio_data_no_cycle(f)
-                    print(f'\nPloting .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                    
-                if len(get_col) == 5 and get_col[0] == 'time/s':
-                    Ts, Vs, Is, sweeps = extract.bio_data_norm(f)
-                    print(f'\nPloting .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = int(sweeps[-1])
-                    # NUM_SWEEPS = 1
-                    if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                        NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                
-                if len(get_col) == 6 and get_col[0] == 'time/s':
-                    Ts, Vs, Is, sweeps = extract.bio_data_5norm(f)
-                    print(f'\nPloting .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = int(sweeps[-1])
-                    # NUM_SWEEPS = 1
-                    if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                        NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                    
-                # try:
-                #     with open(f, "r", encoding="utf-8-sig") as file_obj:
-                #         is_otherpot = any(
-                #             line.startswith("Index,")
-                #             and "Potential (V)" in line
-                #             and "Current" in line
-                #             for line in file_obj
-                #         )
-                
-                #     if is_otherpot:
-                #         Ts, Vs, Is, sweeps = extract.otherpot_data_norm(f)
-                #         print(f'\nPloting Other potentiostat .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                
-                #         NUM_SWEEPS = int(sweeps[-1])
-                #         if NUM_SWEEPS == 0:
-                #             NUM_SWEEPS = 1
-                
-                #         print(f"Number of cycles: {NUM_SWEEPS}")
-                
-                # except Exception:
-                #     print("ERROR loading Other potentiostat file:")
-                #     print(f)
-                #     traceback.print_exc()
-                    
-                if Ts is not None:
-                    ##Split file by number of sweeps
-                    T, V, I = (np.array_split(Ts, NUM_SWEEPS),
-                               np.array_split(Vs, NUM_SWEEPS),
-                               np.array_split(Is, NUM_SWEEPS))
-                    extracted_data.append([T, V, I, NUM_SWEEPS, file_num, 'Norm'])
-                    
-                if freq is not None:
-                    freq, real_Z, imag_Z, abs_Z, phase = (np.array_split(freq, NUM_SWEEPS),
-                                                          np.array_split(real_Z, NUM_SWEEPS),
-                                                          np.array_split(imag_Z, NUM_SWEEPS),
-                                                          np.array_split(abs_Z, NUM_SWEEPS),
-                                                          np.array_split(phase, NUM_SWEEPS))
-                    extracted_data.append([freq, real_Z, imag_Z, abs_Z, phase, NUM_SWEEPS, file_num, 'EIS'])
-                
+        self._folder_manual_mapping = None  # Reset batch mapping on every new load
+
+        # ---- Single File ----
+        if not MF:
+            records = self._parse_file(folder, file_idx=0, is_multi=False)
+            if not records:
+                return None, 0
+            return records[0], 0
+
+        # ---- Multiple Files ----
+        extracted_data = []
+        file_num = 0
+        supported_exts = ('.txt', '.csv', '.mat', '.asc', '.xlsx', '.xls')
+
+        # Collect and sort all supported files in the folder
+        all_files = sorted([
+            os.path.join(folder, f)
+            for f in os.listdir(folder)
+            if not f.startswith('.') and f.lower().endswith(supported_exts)
+        ])
+
+        for filepath in all_files:
+            records = self._parse_file(filepath, file_idx=file_num, is_multi=True)
+            for rec in records:
+                extracted_data.append(rec)
                 file_num += 1
-        
-            '''SECCM or any .csv files'''
-            seccm_files = sorted([os.path.join(folder, file)
-                 for file in os.listdir(folder)
-                 if file.endswith('.csv')])
-            
-            seccm_file_max = len(seccm_files)
-            for f in seccm_files:
-                Ts, Vs, Is = extract.seccm_data(f)
-                print(f'\nPloting .csv file {file_num+1}: {f.rsplit("/", 1)[-1]}')
-                NUM_SWEEPS = 1
-                ##Split file by number of sweeps
-                T, V, I = (np.array_split(Ts, NUM_SWEEPS),
-                           np.array_split(Vs, NUM_SWEEPS),
-                           np.array_split(Is, NUM_SWEEPS))
-                extracted_data.append([T, V, I, NUM_SWEEPS, file_num, 'Norm'])
-                file_num += 1
-        
-            '''HEKA files'''
-            heka_files = sorted([os.path.join(folder, file)
-                 for file in os.listdir(folder)
-                 if file.endswith('.mat') or file.endswith('.asc')])
-            
-            heka_file_max = 0
-            for f in heka_files:
-                if f.endswith('.mat'):
-                    while True:
-                        try:
-                            input_ = self.GUI.console_input('Input groups to plot with spaces in between (Example:1 2 3 4) or type "all" for all groups\n>>\n')
-                            if input_ == 'all':
-                                groups = extract.matlab_iv_data(f, 1, True)
-                                # print(groups)
-                                print(f'Extracting all groups of length {groups}')
-                                series_to_plot = list(range(1, groups))
-                                # print(len(series_to_plot))
-                                break
-                                
-                            series_to_plot = list(map(float, input_.split()))
-                            if len(series_to_plot) >= 1:
-                                break
-                        except ValueError:
-                            print(f'Invalid input "{input_}"')
-                    
-                    heka_file_max = len(series_to_plot)
-                    for plot_ in series_to_plot: 
-                        try:
-                            Ts, Vs, Is, sweeps = extract.matlab_iv_data(f, int(plot_), False)
-                        except TypeError:
-                            return None
-                        
-                        print(f'\nPloting HEKA Series {int(plot_)} from .mat file: {f.rsplit("/", 1)[-1]}')
-                        NUM_SWEEPS = sweeps
-                        if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                            NUM_SWEEPS = 1
-                        print(f'Number of cycles: {NUM_SWEEPS}')
-                        ##Split file by number of sweeps
-                        T, V, I = (np.array_split(Ts, NUM_SWEEPS),
-                                   np.array_split(Vs, NUM_SWEEPS),
-                                   np.array_split(Is, NUM_SWEEPS))
-                        extracted_data.append([T, V, I, NUM_SWEEPS, file_num, 'Norm'])
-                        
-                        file_num += 1
-                    
-                if f.endswith('.asc'):
-                    Ts, Vs, Is, sweeps = extract.heka_data(f)
-                    print(f'\nPloting HEKA .asc file: {f.rsplit("/", 1)[-1]}')
-                    NUM_SWEEPS = sweeps[-1]
-                    if NUM_SWEEPS == 0: #If no cycles, NUM_SWEEPS need to be set to 1
-                        NUM_SWEEPS = 1
-                    print(f'Number of cycles: {NUM_SWEEPS}')
-                    ##Split file by number of sweeps
-                    T, V, I = (np.array_split(Ts, NUM_SWEEPS),
-                               np.array_split(Vs, NUM_SWEEPS),
-                               np.array_split(Is, NUM_SWEEPS))
-                    extracted_data.append([T, V, I, NUM_SWEEPS, file_num, 'Norm'])
-                    
-                    heka_file_max += 1
-                    file_num += 1
-                    
-            file_max = bio_file_max + seccm_file_max + heka_file_max
-            
-            return extracted_data, file_max
+
+        return extracted_data, file_num
+
+    def _parse_file(self, filepath: str, file_idx: int, is_multi: bool) -> list:
+        """
+        Unified parser for a single file.
+        Always returns a list of records (usually 1, multiple for .mat series, or [] if skipped).
+        """
+        filename = os.path.basename(filepath)  # Fixes Windows backslash paths
+        ext = os.path.splitext(filepath)[1].lower()
+
+        if ext == '.mat':
+            return self._parse_mat_file(filepath, file_idx, is_multi)
+
+        Ts, Vs, Is = None, None, None
+        freq, real_Z, imag_Z, abs_Z, phase = None, None, None, None, None
+        NUM_SWEEPS = 1  # Safe default (fixes Autolab EIS UnboundLocalError)
+
+        try:
+            if ext == '.txt':
+                Ts, Vs, Is, freq, real_Z, imag_Z, abs_Z, phase, NUM_SWEEPS = self._parse_txt_file(filepath, filename)
+
+            elif ext == '.asc':
+                Ts, Vs, Is, sweeps = extract.heka_data(filepath)
+                NUM_SWEEPS = max(1, int(sweeps[-1]))
+                print(f'\nPlotting HEKA .asc file: {filename} (Cycles: {NUM_SWEEPS})')
+
+            elif ext == '.csv':
+                cols = [str(c).strip().lower() for c in pd.read_csv(filepath, nrows=1).columns]
+                # Only auto-load if it matches the 3-column SECCM signature (e.g., starts with 't')
+                if len(cols) == 3 and cols[0] == 't/s':
+                    Ts, Vs, Is = extract.seccm_data(filepath)
+                    NUM_SWEEPS = 1
+                    print(f'\nPlotting SECCM .csv file: {filename}')
+                # Otherwise Ts stays None -> automatically opens ColumnMapperDialog!
+
+            elif ext in ('.xlsx', '.xls'):
+                # Always route Excel files to the manual ColumnMapperDialog
+                pass
+
+        except Exception:
+            print(f"Auto-parse error on {filename}:")
+            traceback.print_exc()
+            Ts, freq = None, None
+
+        # Package standard Voltamperometric data
+        if Ts is not None:
+            T, V, I = (
+                np.array_split(Ts, NUM_SWEEPS),
+                np.array_split(Vs, NUM_SWEEPS),
+                np.array_split(Is, NUM_SWEEPS),
+            )
+            return [[T, V, I, NUM_SWEEPS, file_idx, 'Norm']]
+
+        # Package standard EIS data
+        if freq is not None:
+            return [[
+                np.array_split(freq, NUM_SWEEPS),
+                np.array_split(real_Z, NUM_SWEEPS),
+                np.array_split(imag_Z, NUM_SWEEPS),
+                np.array_split(abs_Z, NUM_SWEEPS),
+                np.array_split(phase, NUM_SWEEPS),
+                NUM_SWEEPS, file_idx, 'EIS'
+            ]]
+
+        # Fallback: Nothing matched (or parsing failed) -> launch ColumnMapperDialog
+        manual_record = self._fallback_column_mapper(filepath, file_idx, is_multi=is_multi)
+        return [manual_record] if manual_record is not None else []
+
+    def _parse_txt_file(self, filepath: str, filename: str):
+        """Detects .txt potentiostat format using clean if/elif branching."""
+        Ts = Vs = Is = None
+        freq = real_Z = imag_Z = abs_Z = phase = None
+        NUM_SWEEPS = 1
+
+        get_col = list(pd.read_csv(filepath, sep='\t', nrows=1).columns)
+        if len(get_col) == 1:
+            get_col = list(pd.read_csv(filepath, sep=';', nrows=1).columns)
+
+        col0 = get_col[0] if get_col else ""
+        n_cols = len(get_col)
+
+        # ---- Autolab ----
+        if col0 == 'Index':
+            freq, real_Z, imag_Z, abs_Z, phase = extract.autolab_data_PEIS(filepath, 'Raw')
+            print(f'\nPlotting Autolab EIS .txt file: {filename}')
+
+        elif col0 == "Z' (Ω)":
+            freq, real_Z, imag_Z, abs_Z, phase = extract.autolab_data_PEIS(filepath, 'Fit')
+            print(f'\nPlotting Autolab EIS fit .txt file: {filename}')
+
+        elif col0 == "Potential applied (V)" and n_cols == 9:
+            Ts, Vs, Is, sweeps = extract.autolab_data_norm(filepath)
+            NUM_SWEEPS = max(1, int(sweeps[-1]))
+            print(f'\nPlotting Autolab .txt file: {filename} (Cycles: {NUM_SWEEPS})')
+
+        # ---- Biologic EIS ----
+        elif col0 == 'freq/Hz':
+            if n_cols == 6:
+                freq, real_Z, imag_Z, abs_Z, phase = extract.bio_data_PEIS(filepath)
+            elif n_cols == 7:
+                freq, real_Z, imag_Z, abs_Z, phase, sweeps = extract.bio_data_PEIS_cycles(filepath)
+                NUM_SWEEPS = max(1, int(sweeps[-1]))
+            print(f'\nPlotting Biologic EIS .txt file: {filename}')
+
+        # ---- Biologic Voltamperometric ----
+        elif col0 == 'time/s' and n_cols == 3:
+            Ts, Vs, Is = extract.bio_data_OVP(filepath)
+            print(f'\nPlotting OCV .txt file: {filename}')
+
+        elif col0 == 'time/s' and n_cols == 4 and 'cycle number' not in get_col:
+            if get_col[2] == 'I delta/A':
+                Ts, Vs, Is = extract.bio_data_DPV(filepath)
+            else:
+                Ts, Vs, Is = extract.bio_data_no_cycle(filepath)
+            print(f'\nPlotting Biologic .txt file: {filename}')
+
+        elif col0 == 'time/s' and n_cols in (4,5) and 'cycle number' in get_col:
+            Ts, Vs, Is, sweeps = extract.bio_data_norm(filepath)
+            NUM_SWEEPS = max(1, int(sweeps[-1]))
+            print(f'\nPlotting Biologic .txt file: {filename} (Cycles: {NUM_SWEEPS})')
+
+        elif col0 == 'time/s' and n_cols == 6:
+            Ts, Vs, Is, sweeps = extract.bio_data_5norm(filepath)
+            NUM_SWEEPS = max(1, int(sweeps[-1]))
+            print(f'\nPlotting Biologic .txt file: {filename} (Cycles: {NUM_SWEEPS})')
+
+        # ---- Header-Scan Formats (CHI & Other Potentiostat) ----
+        else:
+            with open(filepath, "r", encoding="latin1", errors="replace") as f:
+                head_lines = [f.readline() for _ in range(50)]
+
+            is_chi = any("Potential/V" in line and "Current/A" in line for line in head_lines)
+            is_otherpot = any(
+                line.startswith("Index,") and "Potential (V)" in line and "Current" in line
+                for line in head_lines
+            )
+
+            if is_chi:
+                Ts, Vs, Is, sweeps = extract.CHIPot_data_norm(filepath)
+                NUM_SWEEPS = max(1, int(sweeps[-1]))
+                print(f'\nPlotting CHI .txt file: {filename} (Cycles: {NUM_SWEEPS})')
+            elif is_otherpot:
+                Ts, Vs, Is, sweeps = extract.otherpot_data_norm(filepath)
+                NUM_SWEEPS = max(1, int(sweeps[-1]))
+                print(f'\nPlotting Other potentiostat .txt file: {filename} (Cycles: {NUM_SWEEPS})')
+
+        return Ts, Vs, Is, freq, real_Z, imag_Z, abs_Z, phase, NUM_SWEEPS
+
+    def _parse_mat_file(self, filepath: str, start_idx: int, is_multi: bool) -> list:
+        """Replaces blocking console_input() with a non-freezing PyQt6 QInputDialog."""
+        filename = os.path.basename(filepath)
+        prompt = (
+            f"File: {filename}\nEnter groups separated by spaces (e.g., 1 2 3) or 'all':"
+            if is_multi
+            else f"File: {filename}\nEnter a single series integer to plot:"
+        )
+
+        text, ok = QInputDialog.getText(self.GUI, "HEKA .mat Series Selection", prompt)
+        if not ok or not text.strip():
+            print(f"Skipped .mat file: {filename}")
+            return []
+
+        raw = text.strip().lower()
+        if is_multi and raw == 'all':
+            groups = extract.matlab_iv_data(filepath, 1, True)
+            print(f'Extracting all groups of length {groups}')
+            series_list = list(range(1, groups))
+        else:
+            try:
+                series_list = [int(float(x)) for x in raw.split()]
+            except ValueError:
+                print(f'Invalid series input "{text}" for {filename}.')
+                return []
+
+            if not is_multi and len(series_list) > 1:
+                print('Warning: multiple series detected... only plotting first.')
+                series_list = [series_list[0]]
+
+        records = []
+        current_idx = start_idx
+        for series_num in series_list:
+            result = extract.matlab_iv_data(filepath, series_num, False)
+            if result is None:
+                continue
+            Ts, Vs, Is, sweeps = result
+            NUM_SWEEPS = max(1, int(sweeps))
+            print(f'\nPlotting HEKA Series {series_num} from {filename} (Cycles: {NUM_SWEEPS})')
+            T, V, I = (
+                np.array_split(Ts, NUM_SWEEPS),
+                np.array_split(Vs, NUM_SWEEPS),
+                np.array_split(Is, NUM_SWEEPS),
+            )
+            records.append([T, V, I, NUM_SWEEPS, current_idx, 'Norm'])
+            current_idx += 1
+
+        return records
+
+    def _fallback_column_mapper(self, filepath: str, file_idx: int, is_multi: bool = False):
+        """Applies saved folder mapping if available; otherwise opens ColumnMapperDialog."""
+        filename = os.path.basename(filepath)
+
+        if is_multi and self._folder_manual_mapping is not None:
+            try:
+                record = ColumnMapperDialog.apply_mapping_config(
+                    filepath, self._folder_manual_mapping, file_idx
+                )
+                print(f"Applied saved manual mapping to {filename}")
+                return record
+            except Exception as e:
+                print(f"Saved mapping failed on {filename} ({e}). Reopening mapper...")
+
+        print(f"Auto-detection failed for {filename}. Opening manual column mapper...")
+        dlg = ColumnMapperDialog(filepath, parent=self.GUI, show_apply_all=is_multi)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            try:
+                cfg = dlg.get_mapping_config()
+                if is_multi and dlg.apply_all_chk.isChecked():
+                    self._folder_manual_mapping = cfg
+                return ColumnMapperDialog.apply_mapping_config(filepath, cfg, file_idx)
+            except Exception as e:
+                print(f"Error applying manual column mapping to {filename}: {e}")
+
+        return None
     
 class extract:
     # ---- Biologic

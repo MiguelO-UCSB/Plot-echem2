@@ -20,7 +20,7 @@ Overlay_options = ['True', 'False']
 Time_Units = ['hrs','min','s','ms','\u03BCs']
 Current_Units = ['A', 'mA', '\u03BCA', 'nA', 'pA', 'fA']
 Potential_Units = ['kV', 'V', 'mV', '\u03BCV']
-Reference_ = ['SCE', 'Ag/AgCl', 'RHE', 'SHE', 'Ag wire', 'PdH\u2082', 'Fc/Fc\u207A', 'Custom']
+Reference_ = ['SCE', 'Ag/AgCl', 'RHE', 'SHE', 'Ag wire', 'PdH\u2082', 'Fc/Fc\u207A']
 Export_format_types = ['png', 'pdf', 'svg', 'jpg']
 fig2Options = ['V vs t','I vs t','I vs V']
 EIS_options = ['Nyquist', '|Z| Bode', 'Phase Bode']
@@ -172,8 +172,6 @@ class GUISetupMethods():
 
         self.add_label(top_layout, 'Reference Type: ', 3, 0)
         self.reference_combo = self.add_combo(top_layout, Reference_, 3, 1, 0)
-        self.custom_ref_entry = self.add_lineedit(top_layout, '', 3, 2)
-        self.custom_ref_entry.setEnabled(False) # Default disabled until custom is selected
         
         self.add_label(top_layout, 'Potential Units: ', 4, 0)
         self.potential_units_combo = self.add_combo(top_layout, Potential_Units, 4, 1, 1)
@@ -222,14 +220,20 @@ class GUISetupMethods():
         cycles_layout = QGridLayout(tab_cycles)
         self.add_label(cycles_layout, 'Cycles to Plot: ', 0, 0)
         self.cycles_to_plot = self.add_lineedit(cycles_layout, '', 0, 1)
+        self.cycles_to_plot.setToolTip(
+            "Choose the same cycle/s to plot across files")
         
         self.add_label(cycles_layout, 'Manual Input: ', 1, 0)
         self.cycles_to_plot_manual = self.add_combo(cycles_layout, Overlay_options, 1, 1, 1)
+        self.cycles_to_plot_manual.setToolTip(
+            "Using the console, choose the cycle/s to plot for each file")
         
-        self.add_label(cycles_layout, 'Files to Plot: ', 2, 0)
-        self.files_to_plot = self.add_lineedit(cycles_layout, '', 2, 1)
-        self.add_label(cycles_layout, '(Only for Overlay)', 2, 2, align_right=False)
-        cycles_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
+        self.add_label(cycles_layout, '', 2, 0)
+        self.add_label(cycles_layout, 'Files to Plot: ', 3, 0)
+        self.files_to_plot = self.add_lineedit(cycles_layout, '', 3, 1)
+        self.files_to_plot.setToolTip(
+            "Choose which files to plot (only for overlay)")
+        cycles_layout.setRowStretch(4, 1)  # Pushes controls cleanly to the top
         self.volt_inner_tabs.addTab(tab_cycles, "Cycles && Files")
 
         # 3. Shifts Tab
@@ -237,21 +241,50 @@ class GUISetupMethods():
         shifts_layout = QGridLayout(tab_shifts)
         self.add_label(shifts_layout, 'X-axis shifts: ', 0, 0)
         self.x_axis_shifts = self.add_lineedit(shifts_layout, '', 0, 1)
+        self.x_axis_shifts.setToolTip(
+            "Choose comma separated values to shift the whole plot"
+            "\nCan be useful for iR drop conpensation or changing reference potentials"
+            "\nExample: -0.1, 0.5")
+        
         self.add_label(shifts_layout, 'Y-axis shifts: ', 1, 0)
         self.y_axis_shifts = self.add_lineedit(shifts_layout, '', 1, 1)
+        self.y_axis_shifts.setToolTip(
+            "Choose comma separated values to shift the whole plot"
+            "\nCan be useful for iR drop conpensation or changing reference potentials"
+            "\nExample: -0.1, 0.5")
         self.add_label(shifts_layout, '', 2, 0)
         
         self.add_label(shifts_layout, 'Partial Import of data', 3, 0, align_right=False)
         
         self.add_label(shifts_layout, 'Greater than: ', 4, 0)
         self.start_after_option = self.add_combo(shifts_layout, Overlay_options, 4, 1, 1)
+        self.start_after_option.setToolTip(
+            "Click the refresh button to apply!")
         self.start_after_var = self.add_combo(shifts_layout, mask_options, 5, 0, 0)
+        self.start_after_var.setToolTip(
+            "Choose to partially import part of the data based on dropdown menu options"
+            "\nCan be useful to remove the first stabilization or remove data from CV"
+            "\nExample: True, t > 5 (Removes the first 5 seconds of data)")
         self.start_after_float = self.add_lineedit(shifts_layout, '', 5, 1)
+        self.start_after_float.setToolTip(
+            "Choose to partially import part of the data based on dropdown menu options"
+            "\nCan be useful to remove the first stabilization or remove data from CV"
+            "\nExample: True, t > 5 (Removes the first 5 seconds of data)")
         
         self.add_label(shifts_layout, 'Less than: ', 6, 0)
         self.end_before_option = self.add_combo(shifts_layout, Overlay_options, 6, 1, 1)
+        self.end_before_option.setToolTip(
+            "Click the refresh button to apply!")
         self.end_before_var = self.add_combo(shifts_layout, mask_options, 7, 0, 0)
+        self.end_before_var.setToolTip(
+            "Choose to partially import part of the data based on dropdown menu options"
+            "\nCan be useful to remove the first stabilization or remove data from CV"
+            "\nExample: True, V < 0 (Removes points after 0 V)")
         self.end_before_float = self.add_lineedit(shifts_layout, '', 7, 1)
+        self.end_before_float.setToolTip(
+            "Choose to partially import part of the data based on dropdown menu options"
+            "\nCan be useful to remove the first stabilization or remove data from CV"
+            "\nExample: True, V < 0 (Removes points after 0 V)")
         
         shifts_layout.setRowStretch(8, 1)  # Pushes controls cleanly to the top
         
@@ -262,11 +295,22 @@ class GUISetupMethods():
         density_layout = QGridLayout(tab_density)
         self.add_label(density_layout, 'Current Density: ', 0, 0)
         self.current_density_combo = self.add_combo(density_layout, Overlay_options, 0, 1, 1)
+        self.current_density_combo.setToolTip(
+            "Click the refresh button to apply!")
         self.add_label(density_layout, 'Area Units: ', 1, 0)
         self.curr_den_units = self.add_combo(density_layout, Curr_den_units, 1, 1, 1)
         self.add_label(density_layout, 'Area: ', 2, 0)
         self.curr_den_area = self.add_lineedit(density_layout, '', 2, 1)
-        density_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
+        self.curr_den_area.setToolTip(
+            "Choose area value in units of cm² to normalize the current"
+            "\nExample: 3.14159 or 6.022e23")
+        self.add_label(density_layout, 'cm²', 2, 2)
+        self.add_label(density_layout, 'Manual Input: ', 3, 0)
+        self.current_density_combo_manual = self.add_combo(density_layout, Overlay_options, 3, 1, 1)
+        self.current_density_combo_manual.setToolTip(
+            "If areas are different across files, set to true and "
+            "use the console to enter the areas")
+        density_layout.setRowStretch(4, 1)  # Pushes controls cleanly to the top
         self.volt_inner_tabs.addTab(tab_density, "Current Density")
         
         # 5. Colorbar Tab
@@ -276,14 +320,25 @@ class GUISetupMethods():
         self.Colorbar_ = self.add_combo(colorbar_layout, Overlay_options, 0, 1, 1)
         self.add_label(colorbar_layout, 'Size: ', 1, 0)
         self.fraction_for_cbar = self.add_lineedit(colorbar_layout, '3', 1, 1)
+        self.fraction_for_cbar.setToolTip(
+            "Change the thickness of the colorbar")
         self.add_label(colorbar_layout, 'Pad: ', 2, 0)
         self.pad_for_cbar = self.add_lineedit(colorbar_layout, '5', 2, 1)
+        self.pad_for_cbar.setToolTip(
+            "Change the space between the figure and the colorbar")
         self.add_label(colorbar_layout, 'Label: ', 3, 0)
         self.cbar_label = self.add_lineedit(colorbar_layout, '', 3, 1)
+        self.cbar_label.setToolTip(
+            "Add a label for the colorbar"
+            "\nExample: Time, Cycles, Runs...")
         self.add_label(colorbar_layout, 'Location: ', 4, 0)
         self.Location_for_cbar = self.add_combo(colorbar_layout, Location_cbar, 4, 1, 0)
         self.add_label(colorbar_layout, 'Tick Labels: ', 5, 0)
         self.labels_for_cbar = self.add_lineedit(colorbar_layout, '', 5, 1)
+        self.labels_for_cbar.setToolTip(
+            "Change the tick labels for the colorbar"
+            "\nComma separated and has to match the number of ticks below"
+            "\nExample: 0, 15, 45, 60")
         self.add_label(colorbar_layout, 'Number of Ticks: ', 6, 0)
         self.ticknum_for_cbar = self.add_lineedit(colorbar_layout, '', 6, 1)
         colorbar_layout.setRowStretch(7, 1)  # Pushes controls cleanly to the top
@@ -348,20 +403,26 @@ class GUISetupMethods():
         self.echem_ymaxval_EIS = self.add_lineedit(axis_layout, '', 6, 5)
         axis_layout.setRowStretch(7, 1)  # Pushes controls cleanly to the top
         self.eis_inner_tabs.addTab(tab_axis, "Axis")
-        
+
         # 2. Cycles & Files Tab
         tab_cycles = QWidget()
         cycles_layout = QGridLayout(tab_cycles)
         self.add_label(cycles_layout, 'Cycles to Plot: ', 0, 0)
         self.cycles_to_plot_EIS = self.add_lineedit(cycles_layout, '', 0, 1)
+        self.cycles_to_plot_EIS.setToolTip(
+            "Choose the same cycle/s to plot across files")
         
         self.add_label(cycles_layout, 'Manual Input: ', 1, 0)
         self.cycles_to_plot_manual_EIS = self.add_combo(cycles_layout, Overlay_options, 1, 1, 1)
+        self.cycles_to_plot_manual_EIS.setToolTip(
+            "Using the console, choose the cycle/s to plot for each file")
         
-        self.add_label(cycles_layout, 'Files to Plot: ', 2, 0)
-        self.files_to_plot_EIS = self.add_lineedit(cycles_layout, '', 2, 1)
-        self.add_label(cycles_layout, '(Only for Overlay)', 2, 2, align_right=False)
-        cycles_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
+        self.add_label(cycles_layout, '', 2, 0)
+        self.add_label(cycles_layout, 'Files to Plot: ', 3, 0)
+        self.files_to_plot_EIS = self.add_lineedit(cycles_layout, '', 3, 1)
+        self.files_to_plot_EIS.setToolTip(
+            "Choose which files to plot (only for overlay)")
+        cycles_layout.setRowStretch(4, 1)  # Pushes controls cleanly to the top
         self.eis_inner_tabs.addTab(tab_cycles, "Cycles && Files")
         
         # 3. Shifts Tab
@@ -369,8 +430,14 @@ class GUISetupMethods():
         shifts_layout = QGridLayout(tab_shifts)
         self.add_label(shifts_layout, 'X-axis shifts: ', 0, 0)
         self.x_axis_shifts_EIS = self.add_lineedit(shifts_layout, '', 0, 1)
+        self.x_axis_shifts_EIS.setToolTip(
+            "Choose comma separated values to shift the whole plot"
+            "\nExample: -0.1, 0.5")
         self.add_label(shifts_layout, 'Y-axis shifts: ', 1, 0)
         self.y_axis_shifts_EIS = self.add_lineedit(shifts_layout, '', 1, 1)
+        self.y_axis_shifts_EIS.setToolTip(
+            "Choose comma separated values to shift the whole plot"
+            "\nExample: -0.1, 0.5")
         shifts_layout.setRowStretch(3, 1)  # Pushes controls cleanly to the top
         self.eis_inner_tabs.addTab(tab_shifts, "Shifts")
     
@@ -393,22 +460,31 @@ class GUISetupMethods():
         self.cmap_combo = self.add_combo(top_layout, '', 0, 3, 0)
 
         # 3. Custom Colors Input (replaces Entry + StringVar)
-        self.custom_entry = self.add_lineedit(top_layout, '#4C72B0, #55A868, #C44E52, #8172B2, #CCB974, #64B5CD', 0, 4)
+        self.custom_entry = self.add_lineedit(top_layout, '#4C72B0, #55A868, #C44E52, #8172B2, #CCB974, #64B5CD', 1, 3)
         
-        self.reverse_chk = QCheckBox("Reverse")
-        top_layout.addWidget(self.reverse_chk, 0, 5)
+        self.add_label(top_layout, 'Min: ', 2, 0)
+        self.echem_cmap_minval = self.add_doublespinbox(top_layout, 0, 2, 1, min_val=0, max_val=1, step=0.05, suffix="")
+        self.echem_cmap_minval.setToolTip(
+            "Truncate the colormap from 0 to 1")
         
-        self.add_label(top_layout, 'Min: ', 1, 0)
-        self.echem_cmap_minval = self.add_lineedit(top_layout, '0', 1, 1)
-        self.add_label(top_layout, 'Max: ', 1, 2)
-        self.echem_cmap_maxval = self.add_lineedit(top_layout, '1', 1, 3)
+        self.add_label(top_layout, 'Max: ', 2, 2)
+        self.echem_cmap_maxval = self.add_doublespinbox(top_layout, 1, 2, 3, min_val=0, max_val=1, step=0.05, suffix="")
+        self.echem_cmap_maxval.setToolTip(
+            "Truncate the colormap from 0 to 1")
         
-        self.add_label(top_layout, '', 2, 0)
-        self.add_label(top_layout, 'Custom Axis Labels', 3, 0)
-        self.add_label(top_layout, 'X-axis: ', 4, 0)
-        self.x_custom_label = self.add_lineedit(top_layout, '', 4, 1)
-        self.add_label(top_layout, 'Y-axis: ', 4, 2)
-        self.y_custom_label = self.add_lineedit(top_layout, '', 4, 3)
+        self.reverse_chk = QCheckBox("Reverse Cmap")
+        top_layout.addWidget(self.reverse_chk, 1, 1)
+        
+        self.add_label(top_layout, '', 3, 0)
+        self.add_label(top_layout, 'Custom Axis Labels', 4, 0)
+        self.add_label(top_layout, 'X-axis: ', 5, 0)
+        self.x_custom_label = self.add_lineedit(top_layout, '', 5, 1)
+        self.x_custom_label.setToolTip(
+            "Set custom label for x axis")
+        self.add_label(top_layout, 'Y-axis: ', 5, 2)
+        self.y_custom_label = self.add_lineedit(top_layout, '', 5, 3)
+        self.y_custom_label.setToolTip(
+            "Set custom label for y axis")
         
         # ---- Nested Tabs (Legend & Linestyle & Markers, Inset)
         self.custom_inner_tabs = QTabWidget()
@@ -423,13 +499,22 @@ class GUISetupMethods():
         self.Legend_ = self.add_combo(legend_layout, Overlay_options, 0, 1, 1)
         self.add_label(legend_layout, 'Labels: ', 1, 0)
         self.labels_for_legend = self.add_lineedit(legend_layout, '', 1, 1)
+        self.labels_for_legend.setToolTip(
+            "Add comma separated custom labels for the legend"
+            "\nAutomatically populates with integers based on cycles/files"
+            "\nExample: Control, Condition 1, Condition 2")
         
         self.add_label(legend_layout, 'Location: ', 2, 0)
         self.location_for_legend = self.add_combo(legend_layout, Legend_loc, 2, 1, 0)
         self.add_label(legend_layout, 'Size: ', 3, 0)
         self.fontsize_for_legend = self.add_lineedit(legend_layout, '', 3, 1)
+        self.fontsize_for_legend.setToolTip(
+            "Change the fontsize of the labels")
         self.add_label(legend_layout, 'Handle Length: ', 4, 0)
         self.handle_length_legend = self.add_lineedit(legend_layout, '1.5', 4, 1)
+        self.fontsize_for_legend.setToolTip(
+            "Change the handle length of the labels"
+            "\nExample: 0 (no handle)")
         legend_layout.setRowStretch(5, 1)  # Pushes controls cleanly to the top
         self.custom_inner_tabs.addTab(tab_legend, "Legend")
         
@@ -443,6 +528,10 @@ class GUISetupMethods():
         self.add_label(line_mark_layout, 'Line Style: ', 7, 0)
         self.line_style = self.add_combo(line_mark_layout, linestyle_str, 7, 1, 0)
         self.manual_line_styles = self.add_lineedit(line_mark_layout, '', 7, 2)
+        self.manual_line_styles.setToolTip(
+            "Add custom comma separated line styles"
+            "\nNeeds to match the number of cycles or files"
+            "\nExample: solid, dotted, dashed (for 3 files/cycles)")
         self.add_label(line_mark_layout, '', 8, 0)
         
             # Makers
@@ -451,6 +540,10 @@ class GUISetupMethods():
         self.add_label(line_mark_layout, 'Marker Style: ', 10, 0)
         self.marker_style = self.add_combo(line_mark_layout, marker_str, 10, 1, 0)
         self.manual_marker_styles = self.add_lineedit(line_mark_layout, '', 10, 2)
+        self.manual_marker_styles.setToolTip(
+            "Add custom space separated marker styles"
+            "\nNeeds to match the number of cycles or files"
+            "\nExample: . , < (for 3 files/cycles)")
         line_mark_layout.setRowStretch(11, 1)  # Pushes controls cleanly to the top
         
         self.custom_inner_tabs.addTab(tab_line_mark, "Linestyle && Makers")

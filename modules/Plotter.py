@@ -109,12 +109,8 @@ class EchemFig():
         
         # TODO: Interactive Events (Click to Print Coords / Drag to Zoom)
         
-        # Interactive selection/zoom state
-        self.press_event = None
-        self.rect = None
-        # self.cid_press = self.fig.canvas.mpl_connect("button_press_event", self.on_press)
-        # self.cid_release = self.fig.canvas.mpl_connect("button_release_event", self.on_release)
-        # self.cid_motion = self.fig.canvas.mpl_connect("motion_notify_event", self.on_motion)
+        self._legend_map = {}
+        self.fig.canvas.mpl_connect("pick_event", self._on_legend_pick)
 
         self.initialize()
 
@@ -197,10 +193,22 @@ class EchemFig():
             # Update legend text & frame if present
             leg = ax.get_legend()
             if leg is not None:
-                leg.get_frame().set_facecolor(mpl.rcParams["legend.facecolor"])
-                leg.get_frame().set_edgecolor(mpl.rcParams["legend.edgecolor"])
+                leg_bg = mpl.rcParams["legend.facecolor"]
+                if leg_bg == "inherit":
+                    leg_bg = axes_bg
+
+                leg_edge = mpl.rcParams["legend.edgecolor"]
+                if leg_edge == "inherit":
+                    leg_edge = edge_color
+
+                leg.get_frame().set_facecolor(leg_bg)
+                leg.get_frame().set_edgecolor(leg_edge)
+
                 for txt in leg.get_texts():
                     txt.set_color(text_color)
+
+                if leg.get_title() is not None:
+                    leg.get_title().set_color(text_color)
                     
     def set_data_from_file(self, extracted_data, file_max):
         self.file_max = file_max
@@ -233,7 +241,12 @@ class EchemFig():
 
         self.fig.tight_layout()
         self.fig.canvas.draw_idle()
-
+        
+        # Reset the toolbar's Home view to the newly scaled axes
+        if hasattr(self.GUI, "toolbar"):
+            self.GUI.toolbar.update()        # Clears old Home / Back / Forward history
+            self.GUI.toolbar.push_current()  # Sets the new scaled view as Home
+            
     def _plot_single_file(self, file_idx: int):
         """Helper to unpack and route a single file's data (eliminates duplicate if/else blocks!)."""
         record = self.extracted_data[file_idx]
@@ -334,7 +347,7 @@ class EchemFig():
         marker_styles, marker_sizes, line_styles, line_sizes = self.set_line_markers_params(n_colors)
         
         try:
-            selected_files = self.parse_selection(self.GUI.files_to_plot.currentText(), self.file_max)
+            selected_files = self.parse_selection(self.GUI.files_to_plot.text(), self.file_max)
         except Exception:
             selected_files = list(range(self.file_max))
         
@@ -849,7 +862,7 @@ class EchemFig():
     
     def set_area_for_current_density(self):
         # --- Get area from GUI or manual from Console ---
-        manual = bool_map.get(self.GUI.curr_den_area_manual.currentText().strip().lower(), False)
+        manual = bool_map.get(self.GUI.current_density_combo_manual.currentText().strip().lower(), False)
         
         if manual == False:
             area_str = self.GUI.curr_den_area.text()
@@ -864,7 +877,7 @@ class EchemFig():
                 area_float = area_float/10000                # 1 m² = 10000 cm²
                 
         except Exception as e:
-            print(f'Error: Input for area incorrect becuase of {e}\nSetting area = 1')
+            print(f'Error: Input for area incorrect because of {e}\nSetting area = 1')
             area_float = 1
         
         return area_float
@@ -1082,6 +1095,8 @@ class EchemFig():
                   labelcolor= 'k',
                   handlelength = handle_length,
                   loc = location)
+        
+        self.enable_clickable_legend()
     
     def set_line_markers_params(self, n_colors):
         '''Get line and marker styles from GUI'''
@@ -1094,7 +1109,7 @@ class EchemFig():
         manual_ls_strs = self.GUI.manual_line_styles.text().split(',')
         manual_ls = [lbl.strip() for lbl in manual_ls_strs if lbl.strip() != '']
         
-        manual_ms_strs = self.GUI.manual_marker_styles.text().split(',')
+        manual_ms_strs = self.GUI.manual_marker_styles.text().split(' ')
         manual_ms = [lbl.strip() for lbl in manual_ms_strs if lbl.strip() != '']
         
         # If no line styles provided
@@ -1124,8 +1139,8 @@ class EchemFig():
         return marker_style, marker_size, line_style, line_size
     
     def update_colormap(self):
-        cmin = float(self.GUI.echem_cmap_minval.text())
-        cmax = float(self.GUI.echem_cmap_maxval.text())
+        cmin = self.GUI.echem_cmap_minval.value()
+        cmax = self.GUI.echem_cmap_maxval.value()
         
         
         if (cmin < 0) or (cmin > 1) or (cmax < 0) or (cmax > 1):
@@ -1757,7 +1772,42 @@ class EchemFig():
                     print('Error: Cycles and Files are integers separated by commas\nIgnoring...')
                     pass
         return sorted(result)
-        
+    
+    def enable_clickable_legend(self):
+        """Maps each legend entry to its plotted Line2D so clicking toggles visibility."""
+        self._legend_map.clear()
+        leg = self.ax.get_legend()
+        if leg is None:
+            return
+
+        # Match legend handles to plotted lines that have a visible label
+        plotted_lines = [
+            ln for ln in self.ax.get_lines()
+            if ln.get_label() and not ln.get_label().startswith("_")
+        ]
+
+        for leg_line, leg_text, orig_line in zip(leg.get_lines(), leg.get_texts(), plotted_lines):
+            leg_line.set_picker(5)  # 5-point click tolerance
+            leg_text.set_picker(5)  # Allow clicking the text label too
+            self._legend_map[leg_line] = (orig_line, leg_line, leg_text)
+            self._legend_map[leg_text] = (orig_line, leg_line, leg_text)
+
+    def _on_legend_pick(self, event):
+        """Toggles the clicked trace on/off and dims its legend entry."""
+        artist = event.artist
+        if artist not in self._legend_map:
+            return
+
+        orig_line, leg_line, leg_text = self._legend_map[artist]
+        visible = not orig_line.get_visible()
+        orig_line.set_visible(visible)
+
+        # Dim legend handle & text when hidden
+        alpha = 1.0 if visible else 0.2
+        leg_line.set_alpha(alpha)
+        leg_text.set_alpha(alpha)
+
+        self.fig.canvas.draw_idle()
         
 class Peak_analysis():
     def __init__(self, ax, GUI):
@@ -1870,8 +1920,8 @@ class Peak_analysis():
         self.t = t
         self.V = V
         self.I = I
-        self.ref_units = self.GUI.PotentialUnits_.currentText()
-        self.current_units = self.GUI.CurrentUnits_.currentText()
+        self.ref_units = self.GUI.potential_units_combo.currentText()
+        self.current_units = self.GUI.current_units_combo.currentText()
         peak_color = self.GUI.peak_analysis_color.text()
         base_color = self.GUI.baseline_analysis_color.text()
         if not is_color_like(peak_color):
@@ -1950,8 +2000,8 @@ class Peak_analysis():
         self.t = t
         self.V = V
         self.I = I
-        self.ref_units = self.GUI.PotentialUnits_.currentText()
-        self.current_units = self.GUI.CurrentUnits_.currentText()
+        self.ref_units = self.GUI.potential_units_combo.currentText()
+        self.current_units = self.GUI.current_units_combo.currentText()
         peak_color = self.GUI.peak_analysis_color.text()
         if not is_color_like(peak_color):
             peak_color = '#C44E52'
@@ -1993,7 +2043,7 @@ class Integration_analysis():
             right_bound = min(range(len(x)), key=lambda i: abs(x[i] - right_target))
             # print(v[right_bound])
             
-            integral = np.trapz(y[left_bound:right_bound]-y[left_bound], x[left_bound:right_bound])
+            integral = np.trapezoid(y[left_bound:right_bound]-y[left_bound], x[left_bound:right_bound])
             print(f'Integral: {integral}')
             
             marker_style = self.GUI.marker_style_int.currentText()

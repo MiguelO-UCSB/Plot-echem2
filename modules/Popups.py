@@ -1,11 +1,13 @@
 import os
 import numpy as np
+import pandas as pd
 from scipy.signal import find_peaks
 
 from PyQt6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QLineEdit, QComboBox, QPushButton, QTabWidget,
-    QGroupBox, QFileDialog, QApplication
+    QGroupBox, QFileDialog, QApplication, QTableWidget, QTableWidgetItem,
+    QSpinBox, QDialogButtonBox, QCheckBox
 )
 from PyQt6.QtGui import QImage, QFont, QPixmap, QPalette, QPainter
 from PyQt6.QtCore import Qt
@@ -47,7 +49,8 @@ def make_bold_font(size: int = 10) -> QFont:
 
 def make_output_label(text: str = "—") -> QLabel:
     lbl = QLabel(text)
-    font = QFont("Calibri", 11)
+    font = lbl.font()       # Inherits native OS font (Segoe UI on Win, San Francisco on Mac)
+    font.setPointSize(11)
     lbl.setFont(font)
     lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return lbl
@@ -1030,6 +1033,273 @@ class MicroRSPopup(QDialog):
         self.output_labels["Diffusion coeff."].setText(f"{D_calc:.3e} cm²/s")
 
 
+class ColumnMapperDialog(QDialog):
+    """
+    Fallback popup shown when auto-detection fails.
+    Lets the user inspect the file, adjust delimiter/skiprows, and map columns.
+    """
+    DELIMITERS = {
+        "Tab (\\t)": "\t",
+        "Comma (,)": ",",
+        "Semicolon (;)": ";",
+        "Whitespace": r"\s+",
+    }
+
+    CURRENT_SCALES = {
+        "A (×1)": 1.0,
+        "mA (×1e-3)": 1e-3,
+        "µA (×1e-6)": 1e-6,
+        "nA (×1e-9)": 1e-9,
+    }
+
+    def __init__(self, filepath: str, parent=None, show_apply_all: bool = False):
+        super().__init__(parent)
+        self.filepath = filepath
+        self.is_excel = filepath.lower().endswith(('.xlsx', '.xls'))
+        self.show_apply_all = show_apply_all  # <-- Only show checkbox for folders
+        self.setWindowTitle(f"Manual Column Mapper — {os.path.basename(filepath)}")
+        self.resize(820, 560)
+        self.preview_df = None
+
+        self._init_ui()
+        if self.is_excel:
+            self.delim_combo.setEnabled(False)
+        else:
+            self._auto_guess_delimiter()
+        self.refresh_preview()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+
+        # ---- 1. File Parsing Controls ----
+        parse_group = QGroupBox("1. File Format Preview Settings")
+        parse_layout = QHBoxLayout(parse_group)
+
+        parse_layout.addWidget(QLabel("Delimiter:"))
+        self.delim_combo = QComboBox()
+        self.delim_combo.addItems(self.DELIMITERS.keys())
+        self.delim_combo.currentTextChanged.connect(self.refresh_preview)
+        parse_layout.addWidget(self.delim_combo)
+
+        parse_layout.addWidget(QLabel("Skip Top Rows:"))
+        self.skip_spin = QSpinBox()
+        self.skip_spin.setRange(0, 500)
+        self.skip_spin.setValue(0)
+        self.skip_spin.valueChanged.connect(self.refresh_preview)
+        parse_layout.addWidget(self.skip_spin)
+
+        parse_layout.addWidget(QLabel("Data Type:"))
+        self.type_combo = QComboBox()
+        self.type_combo.addItems(["Voltamperometric (Norm)", "EIS"])
+        self.type_combo.currentTextChanged.connect(self._toggle_mode)
+        parse_layout.addWidget(self.type_combo)
+
+        parse_layout.addStretch()
+        layout.addWidget(parse_group)
+
+        # ---- 2. Live Table Preview ----
+        self.table = QTableWidget()
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.table, stretch=1)
+
+        # ---- 3. Column Mapping Controls ----
+        self.map_group = QGroupBox("2. Assign Columns")
+        map_grid = QGridLayout(self.map_group)
+
+        # Norm (I-V / t) widgets
+        self.col_t = QComboBox()
+        self.col_v = QComboBox()
+        self.col_i = QComboBox()
+        self.col_sweep = QComboBox()
+        self.curr_unit = QComboBox()
+        self.curr_unit.addItems(self.CURRENT_SCALES.keys())
+
+        # EIS widgets
+        self.col_freq = QComboBox()
+        self.col_re_z = QComboBox()
+        self.col_im_z = QComboBox()
+        self.col_abs_z = QComboBox()
+        self.col_phase = QComboBox()
+
+        self.norm_widgets = [
+            (QLabel("Time (t):"), self.col_t),
+            (QLabel("Potential (V):"), self.col_v),
+            (QLabel("Current (I):"), self.col_i),
+            (QLabel("Current Units:"), self.curr_unit),
+            (QLabel("Cycle # (opt):"), self.col_sweep),
+        ]
+        self.eis_widgets = [
+            (QLabel("Freq (Hz):"), self.col_freq),
+            (QLabel("Re(Z):"), self.col_re_z),
+            (QLabel("Im(Z):"), self.col_im_z),
+            (QLabel("|Z| (opt):"), self.col_abs_z),
+            (QLabel("Phase (opt):"), self.col_phase),
+        ]
+
+        for idx, (lbl, cb) in enumerate(self.norm_widgets):
+            map_grid.addWidget(lbl, 0, idx * 2, Qt.AlignmentFlag.AlignRight)
+            map_grid.addWidget(cb, 0, idx * 2 + 1)
+
+        for idx, (lbl, cb) in enumerate(self.eis_widgets):
+            map_grid.addWidget(lbl, 1, idx * 2, Qt.AlignmentFlag.AlignRight)
+            map_grid.addWidget(cb, 1, idx * 2 + 1)
+
+        layout.addWidget(self.map_group)
+        self._toggle_mode(self.type_combo.currentText())
+        
+        # ---- 3.5. Batch Checkbox (Visible only when loading a folder) ----
+        self.apply_all_chk = QCheckBox("Apply this mapping to remaining unrecognized files in folder")
+        self.apply_all_chk.setChecked(True)  # Default checked for convenience
+        self.apply_all_chk.setVisible(self.show_apply_all)
+        layout.addWidget(self.apply_all_chk)
+        
+        # ---- 4. OK / Cancel Buttons ----
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _auto_guess_delimiter(self):
+        """Quickly inspects the first few lines to pick a sensible default delimiter."""
+        try:
+            with open(self.filepath, "r", encoding="utf-8-sig", errors="replace") as f:
+                sample = "".join([f.readline() for _ in range(10)])
+            if sample.count("\t") >= sample.count(",") and sample.count("\t") >= sample.count(";"):
+                self.delim_combo.setCurrentText("Tab (\\t)")
+            elif sample.count(";") > sample.count(","):
+                self.delim_combo.setCurrentText("Semicolon (;)")
+            else:
+                self.delim_combo.setCurrentText("Comma (,)")
+        except Exception:
+            pass
+
+    def _toggle_mode(self, mode: str):
+        is_norm = (mode == "Voltamperometric (Norm)")
+        for lbl, cb in self.norm_widgets:
+            lbl.setVisible(is_norm)
+            cb.setVisible(is_norm)
+        for lbl, cb in self.eis_widgets:
+            lbl.setVisible(not is_norm)
+            cb.setVisible(not is_norm)
+
+    def refresh_preview(self):
+        sep = self.DELIMITERS[self.delim_combo.currentText()]
+        skip = self.skip_spin.value()
+        try:
+            if self.is_excel:
+                self.preview_df = pd.read_excel(self.filepath, skiprows=skip, nrows=20)
+            else:
+                sep = self.DELIMITERS[self.delim_combo.currentText()]
+                self.preview_df = pd.read_csv(
+                    self.filepath, sep=sep, skiprows=skip, nrows=20,
+                    encoding="utf-8-sig", engine="python"
+                )
+        except Exception as e:
+            self.table.setRowCount(1)
+            self.table.setColumnCount(1)
+            self.table.setItem(0, 0, QTableWidgetItem(f"Preview error: {e}"))
+            return
+
+        cols = [str(c) for c in self.preview_df.columns]
+        self.table.setColumnCount(len(cols))
+        self.table.setRowCount(len(self.preview_df))
+        self.table.setHorizontalHeaderLabels(cols)
+
+        for r in range(len(self.preview_df)):
+            for c in range(len(cols)):
+                val = str(self.preview_df.iat[r, c])
+                self.table.setItem(r, c, QTableWidgetItem(val))
+
+        # Populate all column dropdowns
+        opt_cols = ["<None / Auto>"] + cols
+        for cb in [self.col_t, self.col_v, self.col_i, self.col_sweep,
+                   self.col_freq, self.col_re_z, self.col_im_z, self.col_abs_z, self.col_phase]:
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItems(opt_cols)
+            cb.blockSignals(False)
+
+        # Sensible defaults if enough columns exist
+        if len(cols) >= 3:
+            self.col_t.setCurrentIndex(1)
+            self.col_v.setCurrentIndex(2)
+            self.col_i.setCurrentIndex(3)
+
+    def get_mapping_config(self) -> dict:
+        """Captures the user's current dialog selections into a reusable dictionary."""
+        return {
+            "sep": self.DELIMITERS[self.delim_combo.currentText()],
+            "skiprows": self.skip_spin.value(),
+            "mode": self.type_combo.currentText(),
+            # Norm fields
+            "col_t": self.col_t.currentText() if self.col_t.currentIndex() > 0 else None,
+            "col_v": self.col_v.currentText(),
+            "col_i": self.col_i.currentText(),
+            "curr_scale": self.CURRENT_SCALES[self.curr_unit.currentText()],
+            "col_sweep": self.col_sweep.currentText() if self.col_sweep.currentIndex() > 0 else None,
+            # EIS fields
+            "col_freq": self.col_freq.currentText(),
+            "col_re_z": self.col_re_z.currentText(),
+            "col_im_z": self.col_im_z.currentText(),
+            "col_abs_z": self.col_abs_z.currentText() if self.col_abs_z.currentIndex() > 0 else None,
+            "col_phase": self.col_phase.currentText() if self.col_phase.currentIndex() > 0 else None,
+        }
+
+    @staticmethod
+    def apply_mapping_config(filepath: str, cfg: dict, file_idx: int):
+        """Reads CSV/TXT or Excel files using a saved mapping dictionary."""
+        if filepath.lower().endswith(('.xlsx', '.xls')):
+            df = pd.read_excel(filepath, skiprows=cfg["skiprows"])
+        else:
+            df = pd.read_csv(
+                filepath, sep=cfg["sep"], skiprows=cfg["skiprows"],
+                encoding="utf-8-sig", engine="python"
+            )
+        df = df.apply(pd.to_numeric, errors="coerce").dropna(how="all")
+
+        if cfg["mode"] == "Voltamperometric (Norm)":
+            v = df[cfg["col_v"]].to_numpy(dtype=float)
+            i = df[cfg["col_i"]].to_numpy(dtype=float) * cfg["curr_scale"]
+            t = df[cfg["col_t"]].to_numpy(dtype=float) if cfg["col_t"] else np.arange(len(v), dtype=float)
+
+            if cfg["col_sweep"]:
+                sweeps = df[cfg["col_sweep"]].to_numpy(dtype=int)
+                num_sweeps = max(1, int(sweeps[-1]))
+            else:
+                num_sweeps = 1
+
+            return [
+                np.array_split(t, num_sweeps),
+                np.array_split(v, num_sweeps),
+                np.array_split(i, num_sweeps),
+                num_sweeps, file_idx, "Norm"
+            ]
+        else:
+            freq = df[cfg["col_freq"]].to_numpy(dtype=float)
+            re_z = df[cfg["col_re_z"]].to_numpy(dtype=float)
+            im_z = df[cfg["col_im_z"]].to_numpy(dtype=float)
+            abs_z = (
+                df[cfg["col_abs_z"]].to_numpy(dtype=float)
+                if cfg["col_abs_z"]
+                else np.hypot(re_z, im_z)
+            )
+            phase = (
+                df[cfg["col_phase"]].to_numpy(dtype=float)
+                if cfg["col_phase"]
+                else np.degrees(np.arctan2(im_z, re_z))
+            )
+            num_sweeps = 1
+            return [
+                np.array_split(freq, num_sweeps),
+                np.array_split(re_z, num_sweeps),
+                np.array_split(im_z, num_sweeps),
+                np.array_split(abs_z, num_sweeps),
+                np.array_split(phase, num_sweeps),
+                num_sweeps, file_idx, "EIS"
+            ]
+        
 # =====================================================================
 # Popup Manager (Replaces Popup_Generator)
 # =====================================================================

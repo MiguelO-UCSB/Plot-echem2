@@ -625,6 +625,10 @@ class GUISetupMethods():
         self.apply_notch_filter = self.add_combo(top_layout, Overlay_options, 0, 1, 1)
         self.add_label(top_layout, 'Frequencies: ', 1, 0)
         self.freqs_for_notch_filter = self.add_lineedit(top_layout, '', 1, 1)
+        self.freqs_for_notch_filter.setToolTip(
+            "Choose comma separated frequencies to filter the data"
+            "\nUse 'Extra Tools/Fourier Transform Data' to find prominent noise peaks"
+            "\nExample: 10, 20 (applies notch filter for 10 and 20 Hz)")
         self.add_label(top_layout, '', 2, 0)
         
         # ---- Peak Finder & Analysis
@@ -636,8 +640,16 @@ class GUISetupMethods():
         self.height_peak = self.add_lineedit(top_layout, '1e-2', 4, 3)
         self.add_label(top_layout, 'Oxidative Volt: ', 5, 0)
         self.oxidative_baseline_voltage = self.add_lineedit(top_layout, '', 5, 1)
+        self.oxidative_baseline_voltage.setToolTip(
+            "For analysis of CVs:"
+            "\nChoose an approximate baseline x value (V)"
+            "\nExample: 0.2 (finds point near 0.2 V, draws baseline and calcultes Ip_oxidative)")
         self.add_label(top_layout, 'Reductive Volt: ', 5, 2)
         self.reductive_baseline_voltage = self.add_lineedit(top_layout, '', 5, 3)
+        self.reductive_baseline_voltage.setToolTip(
+            "For analysis of CVs:"
+            "\nChoose an approximate baseline x value (V)"
+            "\nExample: 0.2 (finds point near 0.2 V, draws baseline and calcultes Ip_reductive)")
         self.add_label(top_layout, 'Peak Color: ', 6, 0)
         self.peak_analysis_color = self.add_lineedit(top_layout, '#C44E52', 6, 1)
         self.add_label(top_layout, 'Baseline Color: ', 6, 2)
@@ -653,8 +665,16 @@ class GUISetupMethods():
         self.apply_integration = self.add_combo(top_layout, Overlay_options, 9, 1, 1)
         self.add_label(top_layout, 'Left Bound: ', 10, 0)
         self.left_target = self.add_lineedit(top_layout, '0', 10, 1)
+        self.left_target.setToolTip(
+            "For analysis of CAs to obtain charge:"
+            "\nChoose an approximate left target x value (t)"
+            "\nExample: 15 (Sets the left bound to 15 and uses trapezoidal integration to calcualte the charge)")
         self.add_label(top_layout, 'Right Bound: ', 10, 2)
         self.right_target = self.add_lineedit(top_layout, '1', 10, 3)
+        self.right_target.setToolTip(
+            "For analysis of CAs to obtain charge:"
+            "\nChoose an approximate right target x value (t)"
+            "\nExample: 30 (Sets the right bound to 30 and uses trapezoidal integration to calcualte the charge)")
         self.add_label(top_layout, 'Marker Style: ', 11, 0)
         self.marker_style_int = self.add_combo(top_layout, marker_str, 11, 1, 1)
         self.add_label(top_layout, 'Marker Color: ', 11, 2)

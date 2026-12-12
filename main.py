@@ -2,8 +2,8 @@ import sys
 import os
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QStyle, QHBoxLayout, QSplitter, QTextEdit,
-                             QLineEdit, QMenu, QFileDialog, QComboBox,
-                             QSpinBox, QDoubleSpinBox, QCheckBox)
+                             QLineEdit, QMenu, QFileDialog, QComboBox, QLabel,
+                             QSpinBox, QDoubleSpinBox, QCheckBox, QMessageBox)
 from PyQt6.QtGui import (QAction, QIcon, QTextCursor, QColor, QPalette,
                          QImage, QPixmap, QPainter, QKeySequence)
 from PyQt6.QtCore import (Qt, pyqtSignal, QObject, QTimer, QMimeData,
@@ -65,6 +65,13 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         # 1. Setup Menu Bar
         self.popups = Popup_Generator()
         self.setup_menus()
+        
+        # ---- Status Bar ----
+        self.setStatusBar(self.statusBar())
+        self.status_file_label = QLabel("No dataset loaded")
+        self.status_file_label.setStyleSheet("padding-right: 8px;")
+        self.statusBar().addPermanentWidget(self.status_file_label)
+        self.statusBar().showMessage("Ready")
 
         # 2. Main Layout (equivalent to PanedWindow and ConsoleFrame)
         # Create a central widget and main vertical layout
@@ -153,7 +160,9 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         
         self.settings = QSettings("EchemPlotter", "PlotEchem")
         self._restore_preferences()
-
+        
+        self.loaded_filenames = []
+        
         print("GUI Initialized. Ready to plot.")
     
     def setup_menus(self):
@@ -292,7 +301,7 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         self.export_preset_combo.currentTextChanged.connect(self._apply_export_preset)
 
         # Re-plot automatically whenever the user picks a different file number or toggles Overlay
-        self.fig2ptselection_combo.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.fig2ptselection_combo.currentTextChanged.connect(self._on_file_selection_changed)
         self.overlay_combo.currentTextChanged.connect(self.on_overlay_changed)
         
         self.IV_selection_combo.currentTextChanged.connect(self.EchemFig.update_plot)
@@ -327,6 +336,8 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
     def on_overlay_changed(self, text: str):
         """Optional helper: greys out 'File selection' when Overlay is True."""
         is_overlay = (text == "True")
+        total = len(self.loaded_filenames)
+        self.status_file_label.setText(f"Overlaying all {total} files")
         has_multiple = (self.fig2ptselection_combo.count() > 1)
         self.fig2ptselection_combo.setEnabled(not is_overlay and has_multiple)
         self.EchemFig.update_plot()
@@ -355,6 +366,20 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         is_overlay = (self.overlay_combo.currentText() == "True")
         self.fig2ptselection_combo.setEnabled(file_max > 1 and not is_overlay)
     
+    def _on_file_selection_changed(self, text: str):
+        if not text or not self.loaded_filenames:
+            return
+        try:
+            idx = int(text) - 1
+            total = len(self.loaded_filenames)
+            if 0 <= idx < total:
+                fname = self.loaded_filenames[idx]
+                self.status_file_label.setText(f"File {idx + 1}/{total}: {fname}")
+        except ValueError:
+            pass
+        
+        self.EchemFig.update_plot()
+            
     def _apply_export_preset(self, preset: str):
         presets = {
             "Square (4 x 4 in)": (4.0, 4.0),
@@ -385,9 +410,18 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
                 print('Error: No file .txt, .csv, .mat, .asc')
                 return
             
+            supported_exts = ('.txt', '.csv', '.mat', '.asc', '.xlsx', '.xls')
+            self.loaded_filenames = sorted([
+                f for f in os.listdir(folder)
+                if not f.startswith('.') and f.lower().endswith(supported_exts)
+            ])
             self.update_file_selection_menu(file_max)
             self.EchemFig.set_data_from_file(extracted_data, file_max)
             self.EchemFig.update_plot()
+            
+            folder_name = os.path.basename(os.path.normpath(folder))
+            self.status_file_label.setText(f"Folder: {folder_name} ({file_max} file{'s' if file_max != 1 else ''})")
+            self.statusBar().showMessage(f"Loaded {file_max} files from {folder_name}", 4000)
             
         else:
             print('Error: Folder not chosen')
@@ -415,9 +449,18 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             except TypeError:
                 return
             
+            self.loaded_filenames = [os.path.basename(file)]
             self.update_file_selection_menu(1)
             self.EchemFig.set_data_from_file([extracted_data], 1)
             self.EchemFig.update_plot()
+            
+            filename = os.path.basename(file)
+            # extracted_data[3] holds NUM_SWEEPS for both 'Norm' and 'EIS' records
+            n_cycles = extracted_data[3] if extracted_data[-1] == "Norm" else extracted_data[5]
+            cycle_str = f" ({n_cycles} cycle{'s' if n_cycles != 1 else ''})" if extracted_data[-1] == "Norm" else " (EIS)"
+
+            self.status_file_label.setText(f"Loaded: {filename}{cycle_str}")
+            self.statusBar().showMessage(f"Plotted {filename}", 4000)
             
         else:
             print('Error: File not chosen')
@@ -456,10 +499,32 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         self.EchemFig.export_figure(filepath)
     
     def open_ft_popup(self):
-        # Replace with however you pull the current plotted x/y arrays from EchemFig
-        if not getattr(self.EchemFig, "ln", None):
-            print("Warning: Plot some data before running Fourier Transform.")
+        # 1. Guard against opening the FFT popup with no data plotted
+        if not self.EchemFig.ax.get_lines():
+            QMessageBox.warning(
+                self,
+                "No Data Plotted",
+                "Please load and plot a dataset before running a Fourier Transform."
+            )
             return
+
+        # 2. Check if the main plot is set to "I vs t"
+        if self.IV_selection_combo.currentText() != "I vs t":
+            reply = QMessageBox.question(
+                self,
+                "Switch Plot Type?",
+                "Fourier Transform requires time-domain ('I vs t') data.\n\n"
+                "Switch the main plot to 'I vs t' now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                # Setting currentText triggers update_plot() automatically if connected,
+                # or calls update_plot() explicitly just in case signals were blocked
+                self.IV_selection_combo.setCurrentText("I vs t")
+                self.EchemFig.update_plot()
+            else:
+                return
         self.popups.get(self, "FT_data", data=self.EchemFig.ax)
     
     def dragEnterEvent(self, event):

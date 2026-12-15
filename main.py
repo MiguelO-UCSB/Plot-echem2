@@ -16,9 +16,12 @@ from modules.Popups import Popup_Generator
 from modules.Toolbar import CustomMplToolbar
 from matplotlib.backends.backend_qtagg import FigureCanvas
 from matplotlib.figure import Figure
+from matplotlib.widgets import SpanSelector, RectangleSelector
 import random
 from pathlib import Path
 import json
+import pandas as pd
+import numpy as np
 
 # TODO: General Improvements/Debugging
 
@@ -163,6 +166,9 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         self._restore_preferences()
         
         self.loaded_filenames = []
+        self._int_span = None
+        self._axis_box_selector = None
+        self._axis_box_is_eis = False
         
         print("GUI Initialized. Ready to plot.")
     
@@ -194,6 +200,11 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         export_action.triggered.connect(self.handle_export_figure)
         export_action.setShortcut(QKeySequence("Ctrl+S"))
         file_menu.addAction(export_action)
+        
+        export_csv_action = QAction("Export Processed Data (.csv)...", self)
+        export_csv_action.setStatusTip("Save the currently plotted (shifted/scaled) traces to CSV")
+        export_csv_action.triggered.connect(self.export_processed_csv)
+        file_menu.addAction(export_csv_action)
         
         file_menu.addSeparator()
         save_preset_action = QAction("Save Plot Preset (.json)...", self)
@@ -337,8 +348,15 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
     def on_overlay_changed(self, text: str):
         """Optional helper: greys out 'File selection' when Overlay is True."""
         is_overlay = (text == "True")
-        total = len(self.loaded_filenames)
-        self.status_file_label.setText(f"Overlaying all {total} files")
+        if not self.loaded_filenames:
+            return
+        if text == "True":
+            total = len(self.loaded_filenames)
+            self.status_file_label.setText(f"Overlaying all {total} files")
+        else:
+            # Revert back to showing the currently selected single file
+            self._on_file_selection_changed(self.fig2ptselection_combo.currentText())
+            
         has_multiple = (self.fig2ptselection_combo.count() > 1)
         self.fig2ptselection_combo.setEnabled(not is_overlay and has_multiple)
         self.EchemFig.update_plot()
@@ -376,7 +394,10 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             if 0 <= idx < total:
                 fname = self.loaded_filenames[idx]
                 self.status_file_label.setText(f"File {idx + 1}/{total}: {fname}")
+            if idx >= total:
+                self.status_file_label.setText(f"File {idx + 1}/{total}: {fname}")
         except ValueError:
+            print("Error setting status bar")
             pass
         
         self.EchemFig.update_plot()
@@ -480,6 +501,47 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             if self.category_combo.currentText() == "StyleFile":
                 self.EchemFig.update_plot()
     
+    def export_processed_csv(self):
+        """Exports visible plotted traces in a stacked format with Cycle and Label columns."""
+        ax = self.EchemFig.ax
+        lines = [
+            ln for ln in ax.get_lines()
+            if ln.get_visible() and len(ln.get_xdata()) > 2
+        ]
+        if not lines:
+            QMessageBox.warning(self, "No Data", "No plotted data traces found to export.")
+            return
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Processed Data", self._get_last_dir(), "CSV File (*.csv)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+
+        x_lbl = ax.get_xlabel() or "X"
+        y_lbl = ax.get_ylabel() or "Y"
+
+        dfs = []
+        for idx, ln in enumerate(lines, start=1):
+            raw_label = ln.get_label()
+            trace_label = raw_label if (raw_label and not raw_label.startswith("_")) else f"Trace {idx}"
+            x_data = np.asarray(ln.get_xdata(), dtype=float)
+            y_data = np.asarray(ln.get_ydata(), dtype=float)
+
+            dfs.append(pd.DataFrame({
+                x_lbl: x_data,
+                y_lbl: y_data,
+                "Cycle": idx,
+                "Label": trace_label,
+            }))
+
+        out_df = pd.concat(dfs, ignore_index=True)
+        out_df.to_csv(path, index=False, encoding="utf-8-sig")
+        print(f"Processed data exported to {os.path.basename(path)} ({len(lines)} trace(s)).")
+        self.statusBar().showMessage(f"Exported {os.path.basename(path)}", 4000)
+        
     def handle_export_figure(self, *_):
         """Opens a Save File dialog matching the chosen format and exports the figure."""
         fmt = self.export_format_combo.currentText().lower()
@@ -550,6 +612,120 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             self._save_last_dir(os.path.dirname(path))
             self.openFile(path)
     
+    def toggle_integration_span(self, checked: bool):
+        if checked:
+            # Deactivate Zoom/Pan/Measure so dragging selects the integration span cleanly
+            if hasattr(self, "toolbar"):
+                if self.toolbar._actions.get("zoom") and self.toolbar._actions["zoom"].isChecked():
+                    self.toolbar.zoom()
+                if self.toolbar._actions.get("pan") and self.toolbar._actions["pan"].isChecked():
+                    self.toolbar.pan()
+                if hasattr(self.toolbar, "measure_action") and self.toolbar.measure_action.isChecked():
+                    self.toolbar.measure_action.setChecked(False)
+
+            self._int_span = SpanSelector(
+                self.EchemFig.ax,
+                self._on_integration_span_selected,
+                direction="horizontal",
+                useblit=True,
+                props=dict(alpha=0.25, facecolor="#55A868"),
+                interactive=False,
+            )
+            self.statusBar().showMessage("Drag across the plot to select integration bounds...", 5000)
+        else:
+            if self._int_span is not None:
+                self._int_span.set_active(False)
+                self._int_span = None
+
+    def _on_integration_span_selected(self, xmin: float, xmax: float):
+        if abs(xmax - xmin) < 1e-12:
+            return
+        self.left_target.setText(f"{xmin:.4g}")
+        self.right_target.setText(f"{xmax:.4g}")
+        self.apply_integration.setCurrentText("True")
+
+        # Turn off drag mode after selection so normal clicking resumes
+        self.btn_span_integrate.setChecked(False)
+        self.EchemFig.update_plot()
+    
+    def toggle_axis_box_selector(self, checked: bool, is_eis: bool = False):
+        if checked:
+            self._axis_box_is_eis = is_eis
+
+            # Deactivate conflicting interactive tools
+            if hasattr(self, "toolbar"):
+                if self.toolbar._actions.get("zoom") and self.toolbar._actions["zoom"].isChecked():
+                    self.toolbar.zoom()
+                if self.toolbar._actions.get("pan") and self.toolbar._actions["pan"].isChecked():
+                    self.toolbar.pan()
+                if hasattr(self.toolbar, "measure_action") and self.toolbar.measure_action.isChecked():
+                    self.toolbar.measure_action.setChecked(False)
+            if hasattr(self, "btn_span_integrate") and self.btn_span_integrate.isChecked():
+                self.btn_span_integrate.setChecked(False)
+
+            # Uncheck the other tab's box-limits button if it was active
+            other_btn = self.btn_box_limits if is_eis else getattr(self, "btn_box_limits_EIS", None)
+            if other_btn is not None and other_btn.isChecked():
+                other_btn.blockSignals(True)
+                other_btn.setChecked(False)
+                other_btn.blockSignals(False)
+
+            self._axis_box_selector = RectangleSelector(
+                self.EchemFig.ax,
+                self._on_axis_box_selected,
+                useblit=True,
+                button=[1],
+                minspanx=5,
+                minspany=5,
+                spancoords="pixels",
+                props=dict(facecolor="#4C72B0", edgecolor="#4C72B0", alpha=0.2, fill=True),
+                interactive=False,
+            )
+            self.statusBar().showMessage("Drag a box on the plot to set X and Y axis limits...", 5000)
+        else:
+            if self._axis_box_selector is not None:
+                self._axis_box_selector.set_active(False)
+                self._axis_box_selector = None
+
+    def _on_axis_box_selected(self, eclick, erelease):
+        if eclick.xdata is None or erelease.xdata is None:
+            return
+
+        xmin, xmax = sorted([eclick.xdata, erelease.xdata])
+        ymin, ymax = sorted([eclick.ydata, erelease.ydata])
+
+        if self._axis_box_is_eis:
+            # Using .4g for EIS handles both small frequencies (0.01 Hz) and large impedances cleanly
+            self.echem_xminval_EIS.setText(f"{xmin:.4g}")
+            self.echem_xmaxval_EIS.setText(f"{xmax:.4g}")
+            self.echem_yminval_EIS.setText(f"{ymin:.4g}")
+            self.echem_ymaxval_EIS.setText(f"{ymax:.4g}")
+            self.btn_box_limits_EIS.setChecked(False)
+        else:
+            self.echem_xminval.setText(f"{xmin:.1f}")
+            self.echem_xmaxval.setText(f"{xmax:.1f}")
+            self.echem_yminval.setText(f"{ymin:.1f}")
+            self.echem_ymaxval.setText(f"{ymax:.1f}")
+            self.btn_box_limits.setChecked(False)
+
+        self.EchemFig.update_plot()
+
+    def clear_axis_limits(self, is_eis: bool = False):
+        """Clears Min/Max limit fields and refreshes the plot to restore auto-scaling."""
+        if is_eis:
+            self.echem_xminval_EIS.clear()
+            self.echem_xmaxval_EIS.clear()
+            self.echem_yminval_EIS.clear()
+            self.echem_ymaxval_EIS.clear()
+        else:
+            self.echem_xminval.clear()
+            self.echem_xmaxval.clear()
+            self.echem_yminval.clear()
+            self.echem_ymaxval.clear()
+
+        self.EchemFig.update_plot()
+        self.statusBar().showMessage("Axis limits cleared.", 3000)
+        
     def _get_last_dir(self) -> str:
         return self.settings.value("paths/last_dir", "", type=str)
 

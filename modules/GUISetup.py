@@ -186,34 +186,60 @@ class GUISetupMethods():
 
         # 1. Axis Tab
         tab_axis = QWidget()
-        axis_layout = QGridLayout(tab_axis)
-        self.add_label(axis_layout, 'Box aspect: ', 0, 0)
-        self.box_aspect = self.add_lineedit(axis_layout, '', 0, 1)
+        axis_main_layout = QVBoxLayout(tab_axis)
+
+        # Top bar: Box aspect + Interactive Box Selector button
+        top_row = QHBoxLayout()
+        top_row.addWidget(QLabel("Box aspect:"))
+        self.box_aspect = QLineEdit("")
+        self.box_aspect.setMaximumWidth(80)
+        top_row.addWidget(self.box_aspect)
+        top_row.addStretch()
+
+        self.btn_box_limits = QPushButton("Drag Box for Limits")
+        self.btn_box_limits.setCheckable(True)
+        self.btn_box_limits.setToolTip("Click and drag a box on the plot to fill X/Y Min & Max")
+        self.btn_box_limits.toggled.connect(lambda checked: self.toggle_axis_box_selector(checked, is_eis=False))
+        top_row.addWidget(self.btn_box_limits)
         
-        self.add_label(axis_layout, '', 1, 0)
-        
-        self.add_label(axis_layout, 'X-axis', 2, 0, True)
-        self.add_label(axis_layout, 'Major tick multiple: ', 3, 0)
-        self.x_axis_tickmultiple = self.add_lineedit(axis_layout, '', 3, 1)
-        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 0)
-        self.x_axis_minor_tickmultiple = self.add_lineedit(axis_layout, '', 4, 1)
-        
-        self.add_label(axis_layout, 'Min: ', 5, 0)
-        self.echem_xminval = self.add_lineedit(axis_layout, '', 5, 1)
-        self.add_label(axis_layout, 'Max: ', 6, 0)
-        self.echem_xmaxval = self.add_lineedit(axis_layout, '', 6, 1)
-        
-        self.add_label(axis_layout, 'Y-axis', 2, 4, True)
-        self.add_label(axis_layout, 'Major tick multiple: ', 3, 4)
-        self.y_axis_tickmultiple = self.add_lineedit(axis_layout, '', 3, 5)
-        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 4)
-        self.y_axis_minor_tickmultiple = self.add_lineedit(axis_layout, '', 4, 5)
-        
-        self.add_label(axis_layout, 'Min: ', 5, 4)
-        self.echem_yminval = self.add_lineedit(axis_layout, '', 5, 5)
-        self.add_label(axis_layout, 'Max: ', 6, 4)
-        self.echem_ymaxval = self.add_lineedit(axis_layout, '', 6, 5)
-        axis_layout.setRowStretch(7, 1)  # Pushes controls cleanly to the top
+        btn_clear_limits = QPushButton("Clear Limits")
+        btn_clear_limits.setToolTip("Clear X/Y Min & Max and reset to auto-scale")
+        btn_clear_limits.clicked.connect(lambda: self.clear_axis_limits(is_eis=False))
+        top_row.addWidget(btn_clear_limits)
+        axis_main_layout.addLayout(top_row)
+
+        # Side-by-side X-axis and Y-axis GroupBoxes
+        axes_row = QHBoxLayout()
+
+        # -- X-axis GroupBox --
+        x_group = QGroupBox("X-axis")
+        x_grid = QGridLayout(x_group)
+        self.add_label(x_grid, "Major tick multiple: ", 0, 0)
+        self.x_axis_tickmultiple = self.add_lineedit(x_grid, "", 0, 1)
+        self.add_label(x_grid, "Minor tick multiple: ", 1, 0)
+        self.x_axis_minor_tickmultiple = self.add_lineedit(x_grid, "", 1, 1)
+        self.add_label(x_grid, "Min: ", 2, 0)
+        self.echem_xminval = self.add_lineedit(x_grid, "", 2, 1)
+        self.add_label(x_grid, "Max: ", 3, 0)
+        self.echem_xmaxval = self.add_lineedit(x_grid, "", 3, 1)
+        axes_row.addWidget(x_group)
+
+        # -- Y-axis GroupBox --
+        y_group = QGroupBox("Y-axis")
+        y_grid = QGridLayout(y_group)
+        self.add_label(y_grid, "Major tick multiple: ", 0, 0)
+        self.y_axis_tickmultiple = self.add_lineedit(y_grid, "", 0, 1)
+        self.add_label(y_grid, "Minor tick multiple: ", 1, 0)
+        self.y_axis_minor_tickmultiple = self.add_lineedit(y_grid, "", 1, 1)
+        self.add_label(y_grid, "Min: ", 2, 0)
+        self.echem_yminval = self.add_lineedit(y_grid, "", 2, 1)
+        self.add_label(y_grid, "Max: ", 3, 0)
+        self.echem_ymaxval = self.add_lineedit(y_grid, "", 3, 1)
+        axes_row.addWidget(y_group)
+
+        axis_main_layout.addLayout(axes_row)
+        axis_main_layout.addStretch()
+
         self.volt_inner_tabs.addTab(tab_axis, "Axis")
 
         # 2. Cycles & Files Tab
@@ -240,56 +266,61 @@ class GUISetupMethods():
         # 3. Shifts Tab
         tab_shifts = QWidget()
         shifts_layout = QGridLayout(tab_shifts)
-        self.add_label(shifts_layout, 'X-axis shifts: ', 0, 0)
-        self.x_axis_shifts = self.add_lineedit(shifts_layout, '', 0, 1)
+        
+        shifts_group = QGroupBox("Axis Offsets (Ref. Shift / Baseline)")
+        shifts_grid = QGridLayout(shifts_group)
+        self.add_label(shifts_grid, 'X-axis shifts: ', 0, 0)
+        self.x_axis_shifts = self.add_lineedit(shifts_grid, '', 0, 1)
         self.x_axis_shifts.setToolTip(
             "Choose comma separated values to shift the whole plot"
-            "\nCan be useful for iR drop conpensation or changing reference potentials"
+            "\nCan be useful for changing reference potentials"
             "\nExample: -0.1, 0.5")
         
-        self.add_label(shifts_layout, 'Y-axis shifts: ', 1, 0)
-        self.y_axis_shifts = self.add_lineedit(shifts_layout, '', 1, 1)
+        self.add_label(shifts_grid, 'Y-axis shifts: ', 1, 0)
+        self.y_axis_shifts = self.add_lineedit(shifts_grid, '', 1, 1)
         self.y_axis_shifts.setToolTip(
             "Choose comma separated values to shift the whole plot"
-            "\nCan be useful for iR drop conpensation or changing reference potentials"
+            "\nCan be useful for changing reference potentials"
             "\nExample: -0.1, 0.5")
-        self.add_label(shifts_layout, '', 2, 0)
+        shifts_layout.addWidget(shifts_group)
         
-        self.add_label(shifts_layout, 'Partial Import of data', 3, 0, align_right=False)
+        part_import_group = QGroupBox("Trim Data (Partial Import)")
+        part_import_grid = QGridLayout(part_import_group)
         
-        self.add_label(shifts_layout, 'Greater than: ', 4, 0)
-        self.start_after_option = self.add_combo(shifts_layout, Overlay_options, 4, 1, 1)
+        self.add_label(part_import_grid, 'Greater than: ', 4, 0)
+        self.start_after_option = self.add_combo(part_import_grid, Overlay_options, 4, 1, 1)
         self.start_after_option.setToolTip(
             "Click the refresh button to apply!")
-        self.start_after_var = self.add_combo(shifts_layout, mask_options, 5, 0, 0)
+        self.start_after_var = self.add_combo(part_import_grid, mask_options, 5, 0, 0)
         self.start_after_var.setToolTip(
             "Choose to partially import part of the data based on dropdown menu options"
             "\nCan be useful to remove the first stabilization or remove data from CV"
             "\nExample: True, t > 5 (Removes the first 5 seconds of data)")
-        self.start_after_float = self.add_lineedit(shifts_layout, '', 5, 1)
+        self.start_after_float = self.add_lineedit(part_import_grid, '', 5, 1)
         self.start_after_float.setToolTip(
             "Choose to partially import part of the data based on dropdown menu options"
             "\nCan be useful to remove the first stabilization or remove data from CV"
             "\nExample: True, t > 5 (Removes the first 5 seconds of data)")
         
-        self.add_label(shifts_layout, 'Less than: ', 6, 0)
-        self.end_before_option = self.add_combo(shifts_layout, Overlay_options, 6, 1, 1)
+        self.add_label(part_import_grid, 'Less than: ', 6, 0)
+        self.end_before_option = self.add_combo(part_import_grid, Overlay_options, 6, 1, 1)
         self.end_before_option.setToolTip(
             "Click the refresh button to apply!")
-        self.end_before_var = self.add_combo(shifts_layout, mask_options, 7, 0, 0)
+        self.end_before_var = self.add_combo(part_import_grid, mask_options, 7, 0, 0)
         self.end_before_var.setToolTip(
             "Choose to partially import part of the data based on dropdown menu options"
             "\nCan be useful to remove the first stabilization or remove data from CV"
             "\nExample: True, V < 0 (Removes points after 0 V)")
-        self.end_before_float = self.add_lineedit(shifts_layout, '', 7, 1)
+        self.end_before_float = self.add_lineedit(part_import_grid, '', 7, 1)
         self.end_before_float.setToolTip(
             "Choose to partially import part of the data based on dropdown menu options"
             "\nCan be useful to remove the first stabilization or remove data from CV"
             "\nExample: True, V < 0 (Removes points after 0 V)")
+        shifts_layout.addWidget(part_import_group)
         
         shifts_layout.setRowStretch(8, 1)  # Pushes controls cleanly to the top
         
-        self.volt_inner_tabs.addTab(tab_shifts, "Shifts")
+        self.volt_inner_tabs.addTab(tab_shifts, "Shifts && Trim")
         
         # 4. Density Tab
         tab_density = QWidget()
@@ -373,36 +404,62 @@ class GUISetupMethods():
         self.eis_inner_tabs = QTabWidget()
         main_layout.addWidget(self.eis_inner_tabs)
         
-        # 1. Axis Tab
+        # 1. Axis Tab (EIS)
         tab_axis = QWidget()
-        axis_layout = QGridLayout(tab_axis)
-        self.add_label(axis_layout, 'Box aspect: ', 0, 0)
-        self.box_aspect_EIS = self.add_lineedit(axis_layout, '', 0, 1)
-        
-        self.add_label(axis_layout, '', 1, 0)
-        
-        self.add_label(axis_layout, 'X-axis', 2, 0, True)
-        self.add_label(axis_layout, 'Major tick multiple: ', 3, 0)
-        self.x_axis_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 3, 1)
-        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 0)
-        self.x_axis_minor_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 4, 1)
-        
-        self.add_label(axis_layout, 'Min: ', 5, 0)
-        self.echem_xminval_EIS = self.add_lineedit(axis_layout, '', 5, 1)
-        self.add_label(axis_layout, 'Max: ', 6, 0)
-        self.echem_xmaxval_EIS = self.add_lineedit(axis_layout, '', 6, 1)
-        
-        self.add_label(axis_layout, 'Y-axis', 2, 4, True)
-        self.add_label(axis_layout, 'Major tick multiple: ', 3, 4)
-        self.y_axis_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 3, 5)
-        self.add_label(axis_layout, 'Minor tick multiple: ', 4, 4)
-        self.y_axis_minor_tickmultiple_EIS = self.add_lineedit(axis_layout, '', 4, 5)
-        
-        self.add_label(axis_layout, 'Min: ', 5, 4)
-        self.echem_yminval_EIS = self.add_lineedit(axis_layout, '', 5, 5)
-        self.add_label(axis_layout, 'Max: ', 6, 4)
-        self.echem_ymaxval_EIS = self.add_lineedit(axis_layout, '', 6, 5)
-        axis_layout.setRowStretch(7, 1)  # Pushes controls cleanly to the top
+        axis_main_layout = QVBoxLayout(tab_axis)
+
+        # Top bar: Box aspect + Interactive Box Selector + Clear Limits
+        top_row = QHBoxLayout()
+        top_row.addWidget(QLabel("Box aspect:"))
+        self.box_aspect_EIS = QLineEdit("")
+        self.box_aspect_EIS.setMaximumWidth(80)
+        top_row.addWidget(self.box_aspect_EIS)
+        top_row.addStretch()
+
+        self.btn_box_limits_EIS = QPushButton("Drag Box for Limits")
+        self.btn_box_limits_EIS.setCheckable(True)
+        self.btn_box_limits_EIS.setToolTip("Click and drag a box on the plot to fill X/Y Min & Max")
+        self.btn_box_limits_EIS.toggled.connect(lambda checked: self.toggle_axis_box_selector(checked, is_eis=True))
+        top_row.addWidget(self.btn_box_limits_EIS)
+
+        btn_clear_limits_EIS = QPushButton("Clear Limits")
+        btn_clear_limits_EIS.setToolTip("Clear X/Y Min & Max and reset to auto-scale")
+        btn_clear_limits_EIS.clicked.connect(lambda: self.clear_axis_limits(is_eis=True))
+        top_row.addWidget(btn_clear_limits_EIS)
+        axis_main_layout.addLayout(top_row)
+
+        # Side-by-side X-axis and Y-axis GroupBoxes
+        axes_row = QHBoxLayout()
+
+        # -- X-axis GroupBox --
+        x_group = QGroupBox("X-axis")
+        x_grid = QGridLayout(x_group)
+        self.add_label(x_grid, "Major tick multiple: ", 0, 0)
+        self.x_axis_tickmultiple_EIS = self.add_lineedit(x_grid, "", 0, 1)
+        self.add_label(x_grid, "Minor tick multiple: ", 1, 0)
+        self.x_axis_minor_tickmultiple_EIS = self.add_lineedit(x_grid, "", 1, 1)
+        self.add_label(x_grid, "Min: ", 2, 0)
+        self.echem_xminval_EIS = self.add_lineedit(x_grid, "", 2, 1)
+        self.add_label(x_grid, "Max: ", 3, 0)
+        self.echem_xmaxval_EIS = self.add_lineedit(x_grid, "", 3, 1)
+        axes_row.addWidget(x_group)
+
+        # -- Y-axis GroupBox --
+        y_group = QGroupBox("Y-axis")
+        y_grid = QGridLayout(y_group)
+        self.add_label(y_grid, "Major tick multiple: ", 0, 0)
+        self.y_axis_tickmultiple_EIS = self.add_lineedit(y_grid, "", 0, 1)
+        self.add_label(y_grid, "Minor tick multiple: ", 1, 0)
+        self.y_axis_minor_tickmultiple_EIS = self.add_lineedit(y_grid, "", 1, 1)
+        self.add_label(y_grid, "Min: ", 2, 0)
+        self.echem_yminval_EIS = self.add_lineedit(y_grid, "", 2, 1)
+        self.add_label(y_grid, "Max: ", 3, 0)
+        self.echem_ymaxval_EIS = self.add_lineedit(y_grid, "", 3, 1)
+        axes_row.addWidget(y_group)
+
+        axis_main_layout.addLayout(axes_row)
+        axis_main_layout.addStretch()
+
         self.eis_inner_tabs.addTab(tab_axis, "Axis")
 
         # 2. Cycles & Files Tab
@@ -656,13 +713,20 @@ class GUISetupMethods():
         self.baseline_analysis_color = self.add_lineedit(top_layout, '#55A868', 6, 3)
         self.add_label(top_layout, 'Line Width: ', 7, 0)
         self.baseline_analysis_line_width = self.add_lineedit(top_layout, '1', 7, 1)
-        self.add_label(top_layout, 'Baseline Color: ', 7, 2)
+        self.add_label(top_layout, 'Line Style: ', 7, 2)
         self.baseline_analysis_line_style = self.add_combo(top_layout, linestyle_str, 7, 3, 3)
         self.add_label(top_layout, '', 8, 0)
         
         # ---- Integration Analysis
         self.add_label(top_layout, 'Apply Integration: ', 9, 0)
         self.apply_integration = self.add_combo(top_layout, Overlay_options, 9, 1, 1)
+        
+        self.btn_span_integrate = QPushButton("Drag on Plot")
+        self.btn_span_integrate.setCheckable(True)
+        self.btn_span_integrate.setToolTip("Click and drag horizontally across the plot to set Left/Right bounds")
+        self.btn_span_integrate.toggled.connect(self.toggle_integration_span)
+        top_layout.addWidget(self.btn_span_integrate, 9, 2, 1, 2)
+        
         self.add_label(top_layout, 'Left Bound: ', 10, 0)
         self.left_target = self.add_lineedit(top_layout, '0', 10, 1)
         self.left_target.setToolTip(

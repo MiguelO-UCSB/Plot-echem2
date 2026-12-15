@@ -1877,8 +1877,8 @@ class Peak_analysis():
         draws a vertical connector, returns Ip_corrected.
         """
         # Safety check
-        if idx_base + 5 >= len(self.V):
-            raise ValueError("Baseline reference point + 5 exceeds data length.")
+        if idx_base + 10 >= len(self.V):
+            raise ValueError("Baseline reference point + 10 exceeds data length.")
     
         # Two baseline points
         x1, y1 = self.V[idx_base],     self.I[idx_base]
@@ -1928,7 +1928,7 @@ class Peak_analysis():
             peak_color = '#C44E52'
             print('Invalid peak color. Setting default = "red"')
         if not is_color_like(base_color):
-            peak_color = '#55A868'
+            base_color = '#55A868'
             print('Invalid baseline color. Setting default = "green"')
         
         prominence = float(self.GUI.prominence_peak.text())

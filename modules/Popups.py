@@ -1110,6 +1110,8 @@ class ColumnMapperDialog(QDialog):
         "mA (×1e-3)": 1e-3,
         "µA (×1e-6)": 1e-6,
         "nA (×1e-9)": 1e-9,
+        "pA (×1e-12)": 1e-12,
+        "fA (×1e-15)": 1e-15,
     }
 
     def __init__(self, filepath: str, parent=None, show_apply_all: bool = False):

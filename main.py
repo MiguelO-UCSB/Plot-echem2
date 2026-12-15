@@ -67,7 +67,7 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         self.setup_menus()
         
         # ---- Status Bar ----
-        self.setStatusBar(self.statusBar())
+        # self.setStatusBar(self.statusBar())
         self.status_file_label = QLabel("No dataset loaded")
         self.status_file_label.setStyleSheet("padding-right: 8px;")
         self.statusBar().addPermanentWidget(self.status_file_label)
@@ -157,6 +157,7 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         # 3. Redirect stdout to the console
         sys.stdout = EmittingStream()
         sys.stdout.textWritten.connect(self.normalOutputWritten)
+        sys.stderr = sys.stdout
         
         self.settings = QSettings("EchemPlotter", "PlotEchem")
         self._restore_preferences()
@@ -610,9 +611,13 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         )
         if not path:
             return
-
-        with open(path, "r", encoding="utf-8") as f:
-            preset = json.load(f)
+        
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                preset = json.load(f)
+        except Exception as e:
+            print(f'Error loading .json file: {e}')
+            return
         
         # 1. Restore dependent parent dropdowns first (signals UNBLOCKED so child combos repopulate)
         if "category_combo" in preset and hasattr(self, "category_combo"):

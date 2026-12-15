@@ -1146,7 +1146,7 @@ class EchemFig():
         
         EIS_selection = self.GUI.EIS_view_selection.currentText()
         
-        overlay_val = self.GUI.Overlay_.currentText()
+        overlay_val = self.GUI.overlay_combo.currentText()
         # Convert string to boolean using the dictionary
         Overlay = bool_map.get(overlay_val.strip().lower(), False)
         
@@ -1870,8 +1870,8 @@ class Peak_analysis():
         self.t = t
         self.V = V
         self.I = I
-        self.ref_units = self.GUI.PotentialUnits_.currentText()
-        self.current_units = self.GUI.CurrentUnits_.currentText()
+        self.ref_units = self.GUI.potential_units_combo.currentText()
+        self.current_units = self.GUI.current_units_combo.currentText()
         peak_color = self.GUI.peak_analysis_color.text()
         base_color = self.GUI.baseline_analysis_color.text()
         if not is_color_like(peak_color):
@@ -1950,8 +1950,8 @@ class Peak_analysis():
         self.t = t
         self.V = V
         self.I = I
-        self.ref_units = self.GUI.PotentialUnits_.currentText()
-        self.current_units = self.GUI.CurrentUnits_.currentText()
+        self.ref_units = self.GUI.potential_units_combo.currentText()
+        self.current_units = self.GUI.current_units_combo.currentText()
         peak_color = self.GUI.peak_analysis_color.text()
         if not is_color_like(peak_color):
             peak_color = '#C44E52'

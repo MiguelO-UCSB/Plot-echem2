@@ -238,7 +238,7 @@ class extract_data():
                             NUM_SWEEPS = 1
                     print(f'\nPloting EIS .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
                     
-                if len(get_col) == 4 and get_col[0] == 'time/s':
+                if len(get_col) == 4 and get_col[0] == 'time/s' and 'cycle number' not in get_col:
                     if get_col[2] == 'I delta/A':
                         Ts, Vs, Is = extract.bio_data_DPV(f)
                     else:
@@ -247,7 +247,7 @@ class extract_data():
                     NUM_SWEEPS = 1
                     print(f'Number of cycles: {NUM_SWEEPS}')
                     
-                if len(get_col) == 5 and get_col[0] == 'time/s':
+                if len(get_col) in (4, 5) and get_col[0] == 'time/s' and 'cycle number' in get_col:
                     Ts, Vs, Is, sweeps = extract.bio_data_norm(f)
                     print(f'\nPloting .txt file {file_num+1}: {f.rsplit("/", 1)[-1]}')
                     NUM_SWEEPS = int(sweeps[-1])

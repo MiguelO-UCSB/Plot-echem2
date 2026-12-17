@@ -1,7 +1,7 @@
 import sys
 import os
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                             QStyle, QHBoxLayout, QSplitter, QTextEdit,
+                             QStyle, QHBoxLayout, QSplitter, QTextEdit, QTabWidget,
                              QLineEdit, QMenu, QFileDialog, QComboBox, QLabel,
                              QSpinBox, QDoubleSpinBox, QCheckBox, QMessageBox)
 from PyQt6.QtGui import (QAction, QIcon, QTextCursor, QColor, QPalette,
@@ -67,6 +67,7 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
 
         # 1. Setup Menu Bar
         self.popups = Popup_Generator()
+        self.settings = QSettings("EchemPlotter", "PlotEchem")
         self.setup_menus()
         
         # ---- Status Bar ----
@@ -162,16 +163,24 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         sys.stdout.textWritten.connect(self.normalOutputWritten)
         sys.stderr = sys.stdout
         
-        self.settings = QSettings("EchemPlotter", "PlotEchem")
+        # Default state + Undo/Redo history
+        self._default_widget_states = self._snapshot_widgets()
+        self._undo_stack = [self._default_widget_states.copy()]
+        self._redo_stack = []
+        self._is_restoring_state = False
+        
         self._restore_preferences()
         
         self.loaded_filenames = []
         self._int_span = None
         self._axis_box_selector = None
         self._axis_box_is_eis = False
+        self._baseline_pick_mode = None
+        self._baseline_pick_cid = None
         
         print("GUI Initialized. Ready to plot.")
     
+    # ---- Standard utils
     def setup_menus(self):
         menubar = self.menuBar()
         
@@ -187,6 +196,9 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         open_file_action.triggered.connect(self.openFile)
         open_file_action.setShortcut(QKeySequence("Ctrl+F"))
         file_menu.addAction(open_file_action)
+        
+        self.recent_menu = file_menu.addMenu("Open Recent")
+        self._rebuild_recent_menu()
         
         file_menu.addSeparator()
         
@@ -214,7 +226,41 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         load_preset_action = QAction("Load Plot Preset (.json)...", self)
         load_preset_action.triggered.connect(self.load_plot_preset)
         file_menu.addAction(load_preset_action)
+        
+        # Edit Menu
+        edit_menu = self.menuBar().addMenu("Edit")
 
+        self.undo_action = QAction("Undo", self)
+        self.undo_action.setShortcut(QKeySequence.StandardKey.Undo)  # Ctrl+Z
+        self.undo_action.setStatusTip("Revert to the previous plotted control state")
+        self.undo_action.triggered.connect(self.undo_controls)
+        self.undo_action.setEnabled(False)
+        edit_menu.addAction(self.undo_action)
+
+        self.redo_action = QAction("Redo", self)
+        self.redo_action.setShortcuts([
+            QKeySequence("Ctrl+Shift+Z"),
+            QKeySequence.StandardKey.Redo,  # Also supports Ctrl+Y on Windows
+        ])
+        self.redo_action.setStatusTip("Re-apply the undone control state")
+        self.redo_action.triggered.connect(self.redo_controls)
+        self.redo_action.setEnabled(False)
+        edit_menu.addAction(self.redo_action)
+
+        edit_menu.addSeparator()
+
+        reset_tab_action = QAction("Reset Current Tab", self)
+        reset_tab_action.setShortcut(QKeySequence("Ctrl+R"))
+        reset_tab_action.setStatusTip("Restore controls on the currently visible tab to defaults")
+        reset_tab_action.triggered.connect(self.reset_current_tab)
+        edit_menu.addAction(reset_tab_action)
+
+        reset_all_action = QAction("Reset All Controls...", self)
+        reset_all_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        reset_all_action.setStatusTip("Restore all plot controls to their default values")
+        reset_all_action.triggered.connect(self.reset_all_controls)
+        edit_menu.addAction(reset_all_action)
+        
         # Extra Tools Menu
         tools_menu = menubar.addMenu('Extra Tools')
         
@@ -244,6 +290,44 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         ft_action.triggered.connect(self.open_ft_popup)
         ft_action.setShortcut(QKeySequence("Ctrl+5"))
         tools_menu.addAction(ft_action)
+    
+    def _connect_signals(self):
+        # Connect your Colormap signals directly to EchemFig!
+        self.cmap_changed.connect(lambda *_: self.EchemFig.update_plot())
+        self.export_preset_combo.currentTextChanged.connect(self._apply_export_preset)
+
+        # Re-plot automatically whenever the user picks a different file number or toggles Overlay
+        self.fig2ptselection_combo.currentTextChanged.connect(self._on_file_selection_changed)
+        self.overlay_combo.currentTextChanged.connect(self.on_overlay_changed)
+        
+        self.IV_selection_combo.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.time_units_combo.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.reference_combo.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.potential_units_combo.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.current_units_combo.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.Colorbar_.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.Location_for_cbar.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.EIS_view_selection.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.ImpedanceUnits_.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.Scale_EIS.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.Legend_.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.location_for_legend.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.line_style.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.marker_style.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.Inset_.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.location_for_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.Ticks_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.spine_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.zoom_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.upperleft_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.upperright_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.lowerleft_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.lowerright_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.apply_notch_filter.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.AnalyzePeak_.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.baseline_analysis_line_style.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.apply_integration.currentTextChanged.connect(self.EchemFig.update_plot)
+        self.marker_style_int.currentTextChanged.connect(self.EchemFig.update_plot)
         
     def is_dark_mode(self) -> bool:
         """
@@ -259,6 +343,29 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         bg_lightness = palette.color(QPalette.ColorRole.Base).lightness()
         return bg_lightness < 128
     
+    def closeEvent(self, event):
+        """Automatically saves preferences when the user closes the window."""
+        if self._input_loop is not None and self._input_loop.isRunning():
+            self._last_console_text = ""
+            self._input_loop.quit()
+            
+        if hasattr(self, "plot_width"):
+            self.settings.setValue("export/width", self.plot_width.value())
+        if hasattr(self, "plot_height"):
+            self.settings.setValue("export/height", self.plot_height.value())
+        if hasattr(self, "export_dpi"):
+            self.settings.setValue("export/dpi", self.export_dpi.value())
+        if hasattr(self, "export_format_combo"):
+            self.settings.setValue("export/format", self.export_format_combo.currentText())
+
+        if getattr(self.EchemFig, "user_style_path", None):
+            self.settings.setValue("style/mplstyle_path", self.EchemFig.user_style_path)
+        self.settings.setValue("style/dark_fig", getattr(self.EchemFig, "is_dark_fig", False))
+        
+        sys.stdout = sys.__stdout__
+        super().closeEvent(event)
+        
+    # ---- Console functions
     def normalOutputWritten(self, text):
         """Appends text to the QTextEdit, handling colors like your Tkinter version."""
         cursor = self.console_output.textCursor()
@@ -306,45 +413,8 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
         if self._input_loop is not None and self._input_loop.isRunning():
             self._last_console_text = text
             self._input_loop.quit()
-    
-    def _connect_signals(self):
-        # Connect your Colormap signals directly to EchemFig!
-        self.cmap_changed.connect(lambda *_: self.EchemFig.update_plot())
-        self.export_preset_combo.currentTextChanged.connect(self._apply_export_preset)
-
-        # Re-plot automatically whenever the user picks a different file number or toggles Overlay
-        self.fig2ptselection_combo.currentTextChanged.connect(self._on_file_selection_changed)
-        self.overlay_combo.currentTextChanged.connect(self.on_overlay_changed)
-        
-        self.IV_selection_combo.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.time_units_combo.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.reference_combo.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.potential_units_combo.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.current_units_combo.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.Colorbar_.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.Location_for_cbar.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.EIS_view_selection.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.ImpedanceUnits_.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.Scale_EIS.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.Legend_.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.location_for_legend.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.line_style.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.marker_style.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.Inset_.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.location_for_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.Ticks_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.spine_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.zoom_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.upperleft_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.upperright_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.lowerleft_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.lowerright_line_style_Inset.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.apply_notch_filter.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.AnalyzePeak_.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.baseline_analysis_line_style.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.apply_integration.currentTextChanged.connect(self.EchemFig.update_plot)
-        self.marker_style_int.currentTextChanged.connect(self.EchemFig.update_plot)
-
+            
+    # ---- File/Overlay functions
     def on_overlay_changed(self, text: str):
         """Optional helper: greys out 'File selection' when Overlay is True."""
         is_overlay = (text == "True")
@@ -401,7 +471,8 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             pass
         
         self.EchemFig.update_plot()
-            
+    
+    # ---- Menu functions
     def _apply_export_preset(self, preset: str):
         presets = {
             "Square (4 x 4 in)": (4.0, 4.0),
@@ -445,6 +516,8 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             self.status_file_label.setText(f"Folder: {folder_name} ({file_max} file{'s' if file_max != 1 else ''})")
             self.statusBar().showMessage(f"Loaded {file_max} files from {folder_name}", 4000)
             
+            self._add_recent_path(folder)
+            
         else:
             print('Error: Folder not chosen')
 
@@ -483,6 +556,8 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
 
             self.status_file_label.setText(f"Loaded: {filename}{cycle_str}")
             self.statusBar().showMessage(f"Plotted {filename}", 4000)
+            
+            self._add_recent_path(file)
             
         else:
             print('Error: File not chosen')
@@ -612,120 +687,6 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
             self._save_last_dir(os.path.dirname(path))
             self.openFile(path)
     
-    def toggle_integration_span(self, checked: bool):
-        if checked:
-            # Deactivate Zoom/Pan/Measure so dragging selects the integration span cleanly
-            if hasattr(self, "toolbar"):
-                if self.toolbar._actions.get("zoom") and self.toolbar._actions["zoom"].isChecked():
-                    self.toolbar.zoom()
-                if self.toolbar._actions.get("pan") and self.toolbar._actions["pan"].isChecked():
-                    self.toolbar.pan()
-                if hasattr(self.toolbar, "measure_action") and self.toolbar.measure_action.isChecked():
-                    self.toolbar.measure_action.setChecked(False)
-
-            self._int_span = SpanSelector(
-                self.EchemFig.ax,
-                self._on_integration_span_selected,
-                direction="horizontal",
-                useblit=True,
-                props=dict(alpha=0.25, facecolor="#55A868"),
-                interactive=False,
-            )
-            self.statusBar().showMessage("Drag across the plot to select integration bounds...", 5000)
-        else:
-            if self._int_span is not None:
-                self._int_span.set_active(False)
-                self._int_span = None
-
-    def _on_integration_span_selected(self, xmin: float, xmax: float):
-        if abs(xmax - xmin) < 1e-12:
-            return
-        self.left_target.setText(f"{xmin:.4g}")
-        self.right_target.setText(f"{xmax:.4g}")
-        self.apply_integration.setCurrentText("True")
-
-        # Turn off drag mode after selection so normal clicking resumes
-        self.btn_span_integrate.setChecked(False)
-        self.EchemFig.update_plot()
-    
-    def toggle_axis_box_selector(self, checked: bool, is_eis: bool = False):
-        if checked:
-            self._axis_box_is_eis = is_eis
-
-            # Deactivate conflicting interactive tools
-            if hasattr(self, "toolbar"):
-                if self.toolbar._actions.get("zoom") and self.toolbar._actions["zoom"].isChecked():
-                    self.toolbar.zoom()
-                if self.toolbar._actions.get("pan") and self.toolbar._actions["pan"].isChecked():
-                    self.toolbar.pan()
-                if hasattr(self.toolbar, "measure_action") and self.toolbar.measure_action.isChecked():
-                    self.toolbar.measure_action.setChecked(False)
-            if hasattr(self, "btn_span_integrate") and self.btn_span_integrate.isChecked():
-                self.btn_span_integrate.setChecked(False)
-
-            # Uncheck the other tab's box-limits button if it was active
-            other_btn = self.btn_box_limits if is_eis else getattr(self, "btn_box_limits_EIS", None)
-            if other_btn is not None and other_btn.isChecked():
-                other_btn.blockSignals(True)
-                other_btn.setChecked(False)
-                other_btn.blockSignals(False)
-
-            self._axis_box_selector = RectangleSelector(
-                self.EchemFig.ax,
-                self._on_axis_box_selected,
-                useblit=True,
-                button=[1],
-                minspanx=5,
-                minspany=5,
-                spancoords="pixels",
-                props=dict(facecolor="#4C72B0", edgecolor="#4C72B0", alpha=0.2, fill=True),
-                interactive=False,
-            )
-            self.statusBar().showMessage("Drag a box on the plot to set X and Y axis limits...", 5000)
-        else:
-            if self._axis_box_selector is not None:
-                self._axis_box_selector.set_active(False)
-                self._axis_box_selector = None
-
-    def _on_axis_box_selected(self, eclick, erelease):
-        if eclick.xdata is None or erelease.xdata is None:
-            return
-
-        xmin, xmax = sorted([eclick.xdata, erelease.xdata])
-        ymin, ymax = sorted([eclick.ydata, erelease.ydata])
-
-        if self._axis_box_is_eis:
-            # Using .4g for EIS handles both small frequencies (0.01 Hz) and large impedances cleanly
-            self.echem_xminval_EIS.setText(f"{xmin:.4g}")
-            self.echem_xmaxval_EIS.setText(f"{xmax:.4g}")
-            self.echem_yminval_EIS.setText(f"{ymin:.4g}")
-            self.echem_ymaxval_EIS.setText(f"{ymax:.4g}")
-            self.btn_box_limits_EIS.setChecked(False)
-        else:
-            self.echem_xminval.setText(f"{xmin:.1f}")
-            self.echem_xmaxval.setText(f"{xmax:.1f}")
-            self.echem_yminval.setText(f"{ymin:.1f}")
-            self.echem_ymaxval.setText(f"{ymax:.1f}")
-            self.btn_box_limits.setChecked(False)
-
-        self.EchemFig.update_plot()
-
-    def clear_axis_limits(self, is_eis: bool = False):
-        """Clears Min/Max limit fields and refreshes the plot to restore auto-scaling."""
-        if is_eis:
-            self.echem_xminval_EIS.clear()
-            self.echem_xmaxval_EIS.clear()
-            self.echem_yminval_EIS.clear()
-            self.echem_ymaxval_EIS.clear()
-        else:
-            self.echem_xminval.clear()
-            self.echem_xmaxval.clear()
-            self.echem_yminval.clear()
-            self.echem_ymaxval.clear()
-
-        self.EchemFig.update_plot()
-        self.statusBar().showMessage("Axis limits cleared.", 3000)
-        
     def _get_last_dir(self) -> str:
         return self.settings.value("paths/last_dir", "", type=str)
 
@@ -827,29 +788,373 @@ class MainWindow(QMainWindow, GUISetupMethods, extract_data):
 
         print(f"Plot preset loaded from {os.path.basename(path)}")
         self.EchemFig.update_plot()
-        
-    def closeEvent(self, event):
-        """Automatically saves preferences when the user closes the window."""
-        if self._input_loop is not None and self._input_loop.isRunning():
-            self._last_console_text = ""
-            self._input_loop.quit()
-            
-        if hasattr(self, "plot_width"):
-            self.settings.setValue("export/width", self.plot_width.value())
-        if hasattr(self, "plot_height"):
-            self.settings.setValue("export/height", self.plot_height.value())
-        if hasattr(self, "export_dpi"):
-            self.settings.setValue("export/dpi", self.export_dpi.value())
-        if hasattr(self, "export_format_combo"):
-            self.settings.setValue("export/format", self.export_format_combo.currentText())
+    
+    def _get_recent_paths(self) -> list[str]:
+        paths = self.settings.value("paths/recent", [], type=list)
+        return [p for p in paths if isinstance(p, str)]
 
-        if getattr(self.EchemFig, "user_style_path", None):
-            self.settings.setValue("style/mplstyle_path", self.EchemFig.user_style_path)
-        self.settings.setValue("style/dark_fig", getattr(self.EchemFig, "is_dark_fig", False))
-        
-        sys.stdout = sys.__stdout__
-        super().closeEvent(event)
+    def _add_recent_path(self, path: str, max_items: int = 8):
+        if not path:
+            return
+        norm_path = os.path.normpath(path)
+        recent = self._get_recent_paths()
+        if norm_path in recent:
+            recent.remove(norm_path)
+        recent.insert(0, norm_path)
+        self.settings.setValue("paths/recent", recent[:max_items])
+        self._rebuild_recent_menu()
 
+    def _rebuild_recent_menu(self):
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.clear()
+        recent = self._get_recent_paths()
+
+        if not recent:
+            empty_act = QAction("(No recent items)", self)
+            empty_act.setEnabled(False)
+            self.recent_menu.addAction(empty_act)
+            return
+
+        for p in recent:
+            kind = "[Folder]" if os.path.isdir(p) else "[File]"
+            name = os.path.basename(p) or p
+            act = QAction(f"{kind} {name}", self)
+            act.setStatusTip(p)  # Shows full path in the status bar on hover
+            act.triggered.connect(lambda checked=False, target=p: self._open_recent_path(target))
+            self.recent_menu.addAction(act)
+
+        self.recent_menu.addSeparator()
+        clear_act = QAction("Clear Recent", self)
+        clear_act.triggered.connect(self._clear_recent_paths)
+        self.recent_menu.addAction(clear_act)
+
+    def _open_recent_path(self, path: str):
+        if not os.path.exists(path):
+            QMessageBox.warning(self, "Path Not Found", f"Could not find:\n{path}")
+            recent = [p for p in self._get_recent_paths() if p != path]
+            self.settings.setValue("paths/recent", recent)
+            self._rebuild_recent_menu()
+            return
+
+        if os.path.isdir(path):
+            self.openFolder(path)
+        else:
+            self.openFile(path)
+
+    def _clear_recent_paths(self):
+        self.settings.setValue("paths/recent", [])
+        self._rebuild_recent_menu()
+    
+    # ---- Edit menu functions
+    def record_undo_state(self, max_history: int = 30):
+        """Pushes the current GUI state onto the undo stack if it changed."""
+        if self._is_restoring_state:
+            return
+        current = self._snapshot_widgets()
+        if self._undo_stack and self._undo_stack[-1] == current:
+            return  # No change since last recorded state
+
+        self._undo_stack.append(current)
+        if len(self._undo_stack) > max_history:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
+        self._update_undo_redo_actions()
+
+    def _update_undo_redo_actions(self):
+        if hasattr(self, "undo_action"):
+            self.undo_action.setEnabled(len(self._undo_stack) > 1)
+        if hasattr(self, "redo_action"):
+            self.redo_action.setEnabled(len(self._redo_stack) > 0)
+
+    def _apply_widget_states(self, state_dict: dict, target_widgets: set | None = None):
+        """Applies values from state_dict to target_widgets (or all widgets if None)."""
+        self._is_restoring_state = True
+        try:
+            # Restore category_combo first (unblocked) so cmap_combo repopulates
+            cat_combo = getattr(self, "category_combo", None)
+            if cat_combo in state_dict and (target_widgets is None or cat_combo in target_widgets):
+                idx = cat_combo.findText(str(state_dict[cat_combo]))
+                if idx >= 0:
+                    cat_combo.setCurrentIndex(idx)
+
+            for widget, val in state_dict.items():
+                if widget is cat_combo:
+                    continue
+                if target_widgets is not None and widget not in target_widgets:
+                    continue
+
+                widget.blockSignals(True)
+                try:
+                    if isinstance(widget, QLineEdit):
+                        widget.setText(str(val))
+                    elif isinstance(widget, QComboBox):
+                        idx = widget.findText(str(val))
+                        if idx >= 0:
+                            widget.setCurrentIndex(idx)
+                    elif isinstance(widget, QSpinBox):
+                        widget.setValue(int(val))
+                    elif isinstance(widget, QDoubleSpinBox):
+                        widget.setValue(float(val))
+                    elif isinstance(widget, QCheckBox):
+                        widget.setChecked(bool(val))
+                finally:
+                    widget.blockSignals(False)
+        finally:
+            self._is_restoring_state = False
+
+        self.EchemFig.update_plot()
+
+    def undo_controls(self):
+        if len(self._undo_stack) <= 1:
+            return
+        current = self._undo_stack.pop()
+        self._redo_stack.append(current)
+        prev_state = self._undo_stack[-1]
+
+        self._apply_widget_states(prev_state)
+        self._update_undo_redo_actions()
+        self.statusBar().showMessage("Undid last plot change.", 3000)
+
+    def redo_controls(self):
+        if not self._redo_stack:
+            return
+        next_state = self._redo_stack.pop()
+        self._undo_stack.append(next_state)
+
+        self._apply_widget_states(next_state)
+        self._update_undo_redo_actions()
+        self.statusBar().showMessage("Redid plot change.", 3000)
+    
+    def _snapshot_widgets(self) -> dict:
+        """Captures the current value of every input widget on MainWindow."""
+        skip_widgets = {"console_entry", "fig2ptselection_combo"}
+        state = {}
+        for name, widget in self.__dict__.items():
+            if name in skip_widgets:
+                continue
+            if isinstance(widget, QLineEdit):
+                state[widget] = widget.text()
+            elif isinstance(widget, QComboBox):
+                state[widget] = widget.currentText()
+            elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+                state[widget] = widget.value()
+            elif isinstance(widget, QCheckBox):
+                state[widget] = widget.isChecked()
+        return state
+
+    def _get_active_leaf_tab(self, tab_widget: QTabWidget) -> QWidget:
+        """Drills down into nested QTabWidgets (e.g., Voltamperometric -> Shifts) to find the visible sub-tab."""
+        current = tab_widget.currentWidget()
+        while current is not None:
+            nested = current.findChild(QTabWidget)
+            if nested is not None and nested.isVisible():
+                current = nested.currentWidget()
+            else:
+                break
+        return current
+
+    def reset_current_tab(self):
+        # Replace self.main_tabs with the attribute name of your top-level QTabWidget
+        active_tab = self._get_active_leaf_tab(self.main_tabs)
+        if active_tab is None:
+            return
+
+        tab_widgets = set(active_tab.findChildren((QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox)))
+        self._apply_widget_states(self._default_widget_states, target_widgets=tab_widgets)
+        self.record_undo_state()
+        self.statusBar().showMessage("Current tab reset to defaults.", 3000)
+
+    def reset_all_controls(self):
+        reply = QMessageBox.question(
+            self,
+            "Reset All Controls?",
+            "Reset all plot formatting, limits, shifts, and analysis settings to defaults?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self._apply_widget_states(self._default_widget_states, target_widgets=None)
+            self.record_undo_state()
+            self.statusBar().showMessage("All plot controls reset to defaults.", 3000)
+    # ---- Axis and Analysis functions
+    def toggle_integration_span(self, checked: bool):
+        if checked:
+            # Deactivate Zoom/Pan/Measure so dragging selects the integration span cleanly
+            if hasattr(self, "toolbar"):
+                if self.toolbar._actions.get("zoom") and self.toolbar._actions["zoom"].isChecked():
+                    self.toolbar.zoom()
+                if self.toolbar._actions.get("pan") and self.toolbar._actions["pan"].isChecked():
+                    self.toolbar.pan()
+                if hasattr(self.toolbar, "measure_action") and self.toolbar.measure_action.isChecked():
+                    self.toolbar.measure_action.setChecked(False)
+
+            self._int_span = SpanSelector(
+                self.EchemFig.ax,
+                self._on_integration_span_selected,
+                direction="horizontal",
+                useblit=True,
+                props=dict(alpha=0.25, facecolor="#55A868"),
+                interactive=False,
+            )
+            self.statusBar().showMessage("Drag across the plot to select integration bounds...", 5000)
+        else:
+            if self._int_span is not None:
+                self._int_span.set_active(False)
+                self._int_span = None
+
+    def _on_integration_span_selected(self, xmin: float, xmax: float):
+        if abs(xmax - xmin) < 1e-12:
+            return
+        self.left_target.setText(f"{xmin:.4g}")
+        self.right_target.setText(f"{xmax:.4g}")
+        self.apply_integration.setCurrentText("True")
+
+        # Turn off drag mode after selection so normal clicking resumes
+        self.btn_span_integrate.setChecked(False)
+        self.EchemFig.update_plot()
+    
+    def toggle_axis_box_selector(self, checked: bool, mode: str = "volt"):
+        if checked:
+            self._axis_box_mode = mode
+
+            # Deactivate conflicting interactive tools
+            if hasattr(self, "toolbar"):
+                if self.toolbar._actions.get("zoom") and self.toolbar._actions["zoom"].isChecked():
+                    self.toolbar.zoom()
+                if self.toolbar._actions.get("pan") and self.toolbar._actions["pan"].isChecked():
+                    self.toolbar.pan()
+                if hasattr(self.toolbar, "measure_action") and self.toolbar.measure_action.isChecked():
+                    self.toolbar.measure_action.setChecked(False)
+            if hasattr(self, "btn_span_integrate") and self.btn_span_integrate.isChecked():
+                self.btn_span_integrate.setChecked(False)
+
+            # Uncheck the other box-limit buttons silently
+            btn_map = {
+                "volt": getattr(self, "btn_box_limits", None),
+                "eis": getattr(self, "btn_box_limits_EIS", None),
+                "inset": getattr(self, "btn_box_limits_Inset", None),
+            }
+            for m, btn in btn_map.items():
+                if m != mode and btn is not None and btn.isChecked():
+                    btn.blockSignals(True)
+                    btn.setChecked(False)
+                    btn.blockSignals(False)
+
+            # Red box for inset, blue box for main axis limits
+            box_color = "#C44E52" if mode == "inset" else "#4C72B0"
+            self._axis_box_selector = RectangleSelector(
+                self.EchemFig.ax,
+                self._on_axis_box_selected,
+                useblit=True,
+                button=[1],
+                minspanx=5,
+                minspany=5,
+                spancoords="pixels",
+                props=dict(facecolor=box_color, edgecolor=box_color, alpha=0.2, fill=True),
+                interactive=False,
+            )
+            msg = "Drag a box on the plot to set Inset zoom region..." if mode == "inset" else "Drag a box on the plot to set X and Y axis limits..."
+            self.statusBar().showMessage(msg, 5000)
+        else:
+            if self._axis_box_selector is not None:
+                self._axis_box_selector.set_active(False)
+                self._axis_box_selector = None
+
+    def _on_axis_box_selected(self, eclick, erelease):
+        if eclick.xdata is None or erelease.xdata is None:
+            return
+
+        xmin, xmax = sorted([eclick.xdata, erelease.xdata])
+        ymin, ymax = sorted([eclick.ydata, erelease.ydata])
+
+        if self._axis_box_mode == "inset":
+            self.xminval_Inset.setText(f"{xmin:.4g}")
+            self.xmaxval_Inset.setText(f"{xmax:.4g}")
+            self.yminval_Inset.setText(f"{ymin:.4g}")
+            self.ymaxval_Inset.setText(f"{ymax:.4g}")
+            self.Inset_.setCurrentText("True")
+            self.btn_box_limits_Inset.setChecked(False)
+        elif self._axis_box_mode == "eis":
+            self.echem_xminval_EIS.setText(f"{xmin:.4g}")
+            self.echem_xmaxval_EIS.setText(f"{xmax:.4g}")
+            self.echem_yminval_EIS.setText(f"{ymin:.4g}")
+            self.echem_ymaxval_EIS.setText(f"{ymax:.4g}")
+            self.btn_box_limits_EIS.setChecked(False)
+        else:
+            self.echem_xminval.setText(f"{xmin:.1f}")
+            self.echem_xmaxval.setText(f"{xmax:.1f}")
+            self.echem_yminval.setText(f"{ymin:.1f}")
+            self.echem_ymaxval.setText(f"{ymax:.1f}")
+            self.btn_box_limits.setChecked(False)
+
+        self.EchemFig.update_plot()
+
+    def clear_axis_limits(self, is_eis: bool = False):
+        """Clears Min/Max limit fields and refreshes the plot to restore auto-scaling."""
+        if is_eis:
+            self.echem_xminval_EIS.clear()
+            self.echem_xmaxval_EIS.clear()
+            self.echem_yminval_EIS.clear()
+            self.echem_ymaxval_EIS.clear()
+        else:
+            self.echem_xminval.clear()
+            self.echem_xmaxval.clear()
+            self.echem_yminval.clear()
+            self.echem_ymaxval.clear()
+
+        self.EchemFig.update_plot()
+        self.statusBar().showMessage("Axis limits cleared.", 3000)
+    
+    def toggle_baseline_picker(self, checked: bool, which: str):
+        if checked:
+            self._baseline_pick_mode = which
+
+            # Deactivate conflicting interactive tools
+            if hasattr(self, "toolbar"):
+                if self.toolbar._actions.get("zoom") and self.toolbar._actions["zoom"].isChecked():
+                    self.toolbar.zoom()
+                if self.toolbar._actions.get("pan") and self.toolbar._actions["pan"].isChecked():
+                    self.toolbar.pan()
+                if hasattr(self.toolbar, "measure_action") and self.toolbar.measure_action.isChecked():
+                    self.toolbar.measure_action.setChecked(False)
+
+            # Uncheck the other baseline pick button silently
+            other_btn = self.btn_pick_red_base if which == "ox" else self.btn_pick_ox_base
+            if other_btn.isChecked():
+                other_btn.blockSignals(True)
+                other_btn.setChecked(False)
+                other_btn.blockSignals(False)
+
+            if self._baseline_pick_cid is None:
+                self._baseline_pick_cid = self.EchemFig.fig.canvas.mpl_connect(
+                    "button_press_event", self._on_baseline_pick
+                )
+
+            label = "Oxidative" if which == "ox" else "Reductive"
+            self.statusBar().showMessage(f"Click on the plot to pick {label} baseline potential...", 5000)
+        else:
+            self._baseline_pick_mode = None
+            if self._baseline_pick_cid is not None:
+                self.EchemFig.fig.canvas.mpl_disconnect(self._baseline_pick_cid)
+                self._baseline_pick_cid = None
+
+    def _on_baseline_pick(self, event):
+        if self._baseline_pick_mode is None or event.inaxes is None:
+            return
+        if event.button != 1 or event.xdata is None:
+            return
+
+        val_str = f"{event.xdata:.4g}"
+        if self._baseline_pick_mode == "ox":
+            self.oxidative_baseline_voltage.setText(val_str)
+            self.btn_pick_ox_base.setChecked(False)
+        else:
+            self.reductive_baseline_voltage.setText(val_str)
+            self.btn_pick_red_base.setChecked(False)
+
+        self.EchemFig.update_plot()
+        
 if __name__ == '__main__':
     app = QApplication(sys.argv)
     window = MainWindow()

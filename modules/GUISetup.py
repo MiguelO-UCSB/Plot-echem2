@@ -199,7 +199,7 @@ class GUISetupMethods():
         self.btn_box_limits = QPushButton("Drag Box for Limits")
         self.btn_box_limits.setCheckable(True)
         self.btn_box_limits.setToolTip("Click and drag a box on the plot to fill X/Y Min & Max")
-        self.btn_box_limits.toggled.connect(lambda checked: self.toggle_axis_box_selector(checked, is_eis=False))
+        self.btn_box_limits.toggled.connect(lambda checked: self.toggle_axis_box_selector(checked, mode="volt"))
         top_row.addWidget(self.btn_box_limits)
         
         btn_clear_limits = QPushButton("Clear Limits")
@@ -419,7 +419,7 @@ class GUISetupMethods():
         self.btn_box_limits_EIS = QPushButton("Drag Box for Limits")
         self.btn_box_limits_EIS.setCheckable(True)
         self.btn_box_limits_EIS.setToolTip("Click and drag a box on the plot to fill X/Y Min & Max")
-        self.btn_box_limits_EIS.toggled.connect(lambda checked: self.toggle_axis_box_selector(checked, is_eis=True))
+        self.btn_box_limits_EIS.toggled.connect(lambda checked: self.toggle_axis_box_selector(checked, mode="eis"))
         top_row.addWidget(self.btn_box_limits_EIS)
 
         btn_clear_limits_EIS = QPushButton("Clear Limits")
@@ -616,9 +616,10 @@ class GUISetupMethods():
         
         # 3. Inset Tab
         tab_inset = QWidget()
-        inset_layout = QGridLayout(tab_inset)
+        inset_main_layout = QVBoxLayout(tab_inset)
         
             # Main
+        inset_layout = QGridLayout()
         self.add_label(inset_layout, 'Inset: ', 0, 0)
         self.Inset_ = self.add_combo(inset_layout, Overlay_options, 0, 1, 1)
         self.add_label(inset_layout, '% Width: ', 1, 0)
@@ -629,39 +630,65 @@ class GUISetupMethods():
         self.location_for_Inset = self.add_combo(inset_layout, Inset_loc, 2, 1, 0)
         self.add_label(inset_layout, 'Color: ', 2, 2)
         self.Color_Inset = self.add_lineedit(inset_layout, 'red', 2, 3)
-        self.add_label(inset_layout, '', 3, 0)
+        inset_main_layout.addLayout(inset_layout)
         
-            # Axis Ticks
-        self.add_label(inset_layout, 'Axis Ticks: ', 4, 0)
-        self.Ticks_Inset = self.add_combo(inset_layout, Overlay_options, 4, 1, 1)
-        self.add_label(inset_layout, 'X-axis multiple: ', 5, 0)
-        self.x_axis_tickmultiple_Inset = self.add_lineedit(inset_layout, '', 5, 1)
-        self.add_label(inset_layout, 'Min: ', 6, 0)
-        self.xminval_Inset = self.add_lineedit(inset_layout, '0', 6, 1)
-        self.add_label(inset_layout, 'Max: ', 6, 2)
-        self.xmaxval_Inset = self.add_lineedit(inset_layout, '1', 6, 3)
-        self.add_label(inset_layout, 'Y-axis multiple: ', 7, 0)
-        self.y_axis_tickmultiple_Inset = self.add_lineedit(inset_layout, '', 7, 1)
-        self.add_label(inset_layout, 'Min: ', 8, 0)
-        self.yminval_Inset = self.add_lineedit(inset_layout, '0', 8, 1)
-        self.add_label(inset_layout, 'Max: ', 8, 2)
-        self.ymaxval_Inset = self.add_lineedit(inset_layout, '1', 8, 3)
-        self.add_label(inset_layout, '', 9, 0)
+        # Axis Ticks + Drag Box for Inset
+        top_row = QGridLayout()
+        self.add_label(top_row, 'Axis Ticks: ', 0, 0)
+        self.Ticks_Inset = self.add_combo(top_row, Overlay_options, 0, 1, 1)
+
+        self.btn_box_limits_Inset = QPushButton("Drag Box for Inset")
+        self.btn_box_limits_Inset.setCheckable(True)
+        self.btn_box_limits_Inset.setToolTip("Click and drag a box on the plot to set Inset X/Y limits")
+        self.btn_box_limits_Inset.toggled.connect(
+            lambda checked: self.toggle_axis_box_selector(checked, mode="inset")
+        )
+        top_row.addWidget(self.btn_box_limits_Inset, 0, 2, 1, 2)
+        inset_main_layout.addLayout(top_row)
+        
+                # Side-by-side X-axis and Y-axis GroupBoxes
+        axes_row = QHBoxLayout()
+                # -- X-axis GroupBox --
+        x_group = QGroupBox("X-axis")
+        x_grid = QGridLayout(x_group)
+        self.add_label(x_grid, "Major tick multiple: ", 0, 0)
+        self.x_axis_tickmultiple_Inset = self.add_lineedit(x_grid, "", 0, 1)
+        self.add_label(x_grid, "Min: ", 2, 0)
+        self.xminval_Inset = self.add_lineedit(x_grid, "", 2, 1)
+        self.add_label(x_grid, "Max: ", 3, 0)
+        self.xmaxval_Inset = self.add_lineedit(x_grid, "", 3, 1)
+        axes_row.addWidget(x_group)
+                # -- Y-axis GroupBox --
+        y_group = QGroupBox("Y-axis")
+        y_grid = QGridLayout(y_group)
+        self.add_label(y_grid, "Major tick multiple: ", 0, 0)
+        self.y_axis_tickmultiple_Inset = self.add_lineedit(y_grid, "", 0, 1)
+        self.add_label(y_grid, "Min: ", 2, 0)
+        self.yminval_Inset = self.add_lineedit(y_grid, "", 2, 1)
+        self.add_label(y_grid, "Max: ", 3, 0)
+        self.ymaxval_Inset = self.add_lineedit(y_grid, "", 3, 1)
+        axes_row.addWidget(y_group)
+        inset_main_layout.addLayout(axes_row)
         
             # Spines and Lines
-        self.add_label(inset_layout, 'Spine Line Style: ', 10, 0)
-        self.spine_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 10, 1, 0)
-        self.add_label(inset_layout, 'Zoom Line Style: ', 10, 2)
-        self.zoom_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 10, 3, 0)
+        spines_lines_group = QGroupBox("Inset Spines and Connectors")
+        spines_lines_grid = QGridLayout(spines_lines_group)
+        self.add_label(spines_lines_grid, 'Spine Line Style: ', 10, 0)
+        self.spine_line_style_Inset = self.add_combo(spines_lines_grid, linestyle_str, 10, 1, 0)
+        self.add_label(spines_lines_grid, 'Zoom Line Style: ', 10, 2)
+        self.zoom_line_style_Inset = self.add_combo(spines_lines_grid, linestyle_str, 10, 3, 0)
         
-        self.add_label(inset_layout, 'Upper Left: ', 11, 0)
-        self.upperleft_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 11, 1, 1)
-        self.add_label(inset_layout, 'Upper Right: ', 11, 2)
-        self.upperright_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 11, 3, 1)
-        self.add_label(inset_layout, 'Lower Left: ', 12, 0)
-        self.lowerleft_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 12, 1, 1)
-        self.add_label(inset_layout, 'Lower Right: ', 12, 2)
-        self.lowerright_line_style_Inset = self.add_combo(inset_layout, linestyle_str, 12, 3, 1)
+        self.add_label(spines_lines_grid, 'Upper Left: ', 11, 0)
+        self.upperleft_line_style_Inset = self.add_combo(spines_lines_grid, linestyle_str, 11, 1, 1)
+        self.add_label(spines_lines_grid, 'Upper Right: ', 11, 2)
+        self.upperright_line_style_Inset = self.add_combo(spines_lines_grid, linestyle_str, 11, 3, 1)
+        self.add_label(spines_lines_grid, 'Lower Left: ', 12, 0)
+        self.lowerleft_line_style_Inset = self.add_combo(spines_lines_grid, linestyle_str, 12, 1, 1)
+        self.add_label(spines_lines_grid, 'Lower Right: ', 12, 2)
+        self.lowerright_line_style_Inset = self.add_combo(spines_lines_grid, linestyle_str, 12, 3, 1)
+        
+        inset_main_layout.addWidget(spines_lines_group)
+        
         self.custom_inner_tabs.addTab(tab_inset, "Inset")
         
         # Initialize color customization
@@ -707,47 +734,60 @@ class GUISetupMethods():
             "For analysis of CVs:"
             "\nChoose an approximate baseline x value (V)"
             "\nExample: 0.2 (finds point near 0.2 V, draws baseline and calcultes Ip_reductive)")
-        self.add_label(top_layout, 'Peak Color: ', 6, 0)
-        self.peak_analysis_color = self.add_lineedit(top_layout, '#C44E52', 6, 1)
-        self.add_label(top_layout, 'Baseline Color: ', 6, 2)
-        self.baseline_analysis_color = self.add_lineedit(top_layout, '#55A868', 6, 3)
-        self.add_label(top_layout, 'Line Width: ', 7, 0)
-        self.baseline_analysis_line_width = self.add_lineedit(top_layout, '1', 7, 1)
-        self.add_label(top_layout, 'Line Style: ', 7, 2)
-        self.baseline_analysis_line_style = self.add_combo(top_layout, linestyle_str, 7, 3, 3)
-        self.add_label(top_layout, '', 8, 0)
+        
+        self.btn_pick_ox_base = QPushButton("Pick Ox. Baseline on Plot")
+        self.btn_pick_ox_base.setCheckable(True)
+        self.btn_pick_ox_base.setToolTip("Click on the plot to set the Oxidative baseline potential")
+        self.btn_pick_ox_base.toggled.connect(lambda checked: self.toggle_baseline_picker(checked, "ox"))
+        top_layout.addWidget(self.btn_pick_ox_base, 6, 0, 1, 2)
+
+        self.btn_pick_red_base = QPushButton("Pick Red. Baseline on Plot")
+        self.btn_pick_red_base.setCheckable(True)
+        self.btn_pick_red_base.setToolTip("Click on the plot to set the Reductive baseline potential")
+        self.btn_pick_red_base.toggled.connect(lambda checked: self.toggle_baseline_picker(checked, "red"))
+        top_layout.addWidget(self.btn_pick_red_base, 6, 2, 1, 2)
+        
+        self.add_label(top_layout, 'Peak Color: ', 7, 0)
+        self.peak_analysis_color = self.add_lineedit(top_layout, '#C44E52', 7, 1)
+        self.add_label(top_layout, 'Baseline Color: ', 7, 2)
+        self.baseline_analysis_color = self.add_lineedit(top_layout, '#55A868', 7, 3)
+        self.add_label(top_layout, 'Line Width: ', 8, 0)
+        self.baseline_analysis_line_width = self.add_lineedit(top_layout, '1', 8, 1)
+        self.add_label(top_layout, 'Line Style: ', 8, 2)
+        self.baseline_analysis_line_style = self.add_combo(top_layout, linestyle_str, 8, 3, 3)
+        self.add_label(top_layout, '', 9, 0)
         
         # ---- Integration Analysis
-        self.add_label(top_layout, 'Apply Integration: ', 9, 0)
-        self.apply_integration = self.add_combo(top_layout, Overlay_options, 9, 1, 1)
+        self.add_label(top_layout, 'Apply Integration: ', 10, 0)
+        self.apply_integration = self.add_combo(top_layout, Overlay_options, 10, 1, 1)
         
         self.btn_span_integrate = QPushButton("Drag on Plot")
         self.btn_span_integrate.setCheckable(True)
         self.btn_span_integrate.setToolTip("Click and drag horizontally across the plot to set Left/Right bounds")
         self.btn_span_integrate.toggled.connect(self.toggle_integration_span)
-        top_layout.addWidget(self.btn_span_integrate, 9, 2, 1, 2)
+        top_layout.addWidget(self.btn_span_integrate, 10, 2, 1, 2)
         
-        self.add_label(top_layout, 'Left Bound: ', 10, 0)
-        self.left_target = self.add_lineedit(top_layout, '0', 10, 1)
+        self.add_label(top_layout, 'Left Bound: ', 11, 0)
+        self.left_target = self.add_lineedit(top_layout, '0', 11, 1)
         self.left_target.setToolTip(
             "For analysis of CAs to obtain charge:"
             "\nChoose an approximate left target x value (t)"
             "\nExample: 15 (Sets the left bound to 15 and uses trapezoidal integration to calcualte the charge)")
-        self.add_label(top_layout, 'Right Bound: ', 10, 2)
-        self.right_target = self.add_lineedit(top_layout, '1', 10, 3)
+        self.add_label(top_layout, 'Right Bound: ', 11, 2)
+        self.right_target = self.add_lineedit(top_layout, '1', 11, 3)
         self.right_target.setToolTip(
             "For analysis of CAs to obtain charge:"
             "\nChoose an approximate right target x value (t)"
             "\nExample: 30 (Sets the right bound to 30 and uses trapezoidal integration to calcualte the charge)")
-        self.add_label(top_layout, 'Marker Style: ', 11, 0)
-        self.marker_style_int = self.add_combo(top_layout, marker_str, 11, 1, 1)
-        self.add_label(top_layout, 'Marker Color: ', 11, 2)
-        self.int_color = self.add_lineedit(top_layout, '#C44E52', 11, 3)
-        self.add_label(top_layout, 'Area Alpha: ', 12, 0)
-        self.int_alpha = self.add_lineedit(top_layout, '0.5', 12, 1)
-        self.add_label(top_layout, 'Area Color: ', 12, 2)
-        self.int_area_color = self.add_lineedit(top_layout, '#000000', 12, 3)
-        top_layout.setRowStretch(13, 1)  # Pushes controls cleanly to the top
+        self.add_label(top_layout, 'Marker Style: ', 12, 0)
+        self.marker_style_int = self.add_combo(top_layout, marker_str, 12, 1, 1)
+        self.add_label(top_layout, 'Marker Color: ', 12, 2)
+        self.int_color = self.add_lineedit(top_layout, '#C44E52', 12, 3)
+        self.add_label(top_layout, 'Area Alpha: ', 13, 0)
+        self.int_alpha = self.add_lineedit(top_layout, '0.5', 13, 1)
+        self.add_label(top_layout, 'Area Color: ', 13, 2)
+        self.int_area_color = self.add_lineedit(top_layout, '#000000', 13, 3)
+        top_layout.setRowStretch(14, 1)  # Pushes controls cleanly to the top
     
     def MakeExportSettingsFrame(self, frame):
         '''Frame for Exporting Plots'''

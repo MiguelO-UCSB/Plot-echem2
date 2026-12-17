@@ -216,6 +216,9 @@ class EchemFig():
 
     def update_plot(self, *_):
         """Redraws the figure based on current GUI settings."""
+        if hasattr(self.GUI, "record_undo_state"):
+            self.GUI.record_undo_state()
+            
         if not self.extracted_data:
             return
 

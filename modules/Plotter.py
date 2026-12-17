@@ -506,7 +506,23 @@ class EchemFig():
             
             integrate = (self.GUI.apply_integration.currentText() == "True")
             if integrate == True:
-                self.Integration_analysis.integrate_(xvals + x_shifts[color_idx], yvals[:len(xvals)] + y_shifts[color_idx])
+                if ylabel == 'I' and xlabel == 'V':
+                    Ts = d['t'][count]
+                    indices = np.arange(len(Ts))
+                    
+                    if mask is not None and len(mask) == len(Ts):
+                        Ts = Ts[mask]
+                        indices = indices[mask]
+                        
+                    self.Integration_analysis.integrate_cv_charge(
+                        xvals + x_shifts[color_idx],
+                        yvals[:len(xvals)] + y_shifts[color_idx],
+                        Ts, indices,
+                        current_unit_conv[self.current_units]*area,
+                        potential_unit_conv[self.ref_units])
+                    
+                else:
+                    self.Integration_analysis.integrate_(xvals + x_shifts[color_idx], yvals[:len(xvals)] + y_shifts[color_idx])
                 
             add_inset = (self.GUI.Inset_.currentText() == "True")
             if add_inset == True:
@@ -849,7 +865,9 @@ class EchemFig():
     
     def set_area_for_current_density(self):
         # --- Get area from GUI or manual from Console ---
-        manual = bool_map.get(self.GUI.curr_den_area_manual.currentText().strip().lower(), False)
+        manual = False
+        if hasattr(self.GUI, 'curr_den_area_manual'):
+            manual = bool_map.get(self.GUI.curr_den_area_manual.currentText().strip().lower(), False)
         
         if manual == False:
             area_str = self.GUI.curr_den_area.text()
@@ -859,7 +877,8 @@ class EchemFig():
             print(f'Setting {area_str} cm² as area for file {self.file_num+1}')
         
         try:
-            area_float = float(area_str)
+            areas = [float(a.strip()) for a in area_str.split(',')]
+            area_float = areas[0] if len(areas) == 1 else areas[self.file_num]
             if self.GUI.curr_den_units.currentText() == 'm²':
                 area_float = area_float/10000                # 1 m² = 10000 cm²
                 
@@ -1982,6 +2001,77 @@ class Integration_analysis():
     def __init__(self, ax, GUI):
         self.ax = ax
         self.GUI = GUI
+        
+    def integrate_cv_charge(self, x, y, t, indices, current_scale, potential_scale):
+        """Integrate a single directed CV interval with an endpoint baseline.
+
+        Bounds are in displayed potential units; time is in seconds.
+        High-to-low bounds select cathodic, low-to-high select anodic.
+        """
+        from scipy.integrate import trapezoid
+        try:
+            start = float(self.GUI.left_target.text())
+            end = float(self.GUI.right_target.text())
+            x, y, t = (np.asarray(a, dtype=float) for a in (x, y, t))
+            indices = np.asarray(indices)
+            if not (len(x) == len(y) == len(t) == len(indices)):
+                raise ValueError('Potential, current and time arrays are not aligned.')
+            if not np.all(np.isfinite([start, end, current_scale, potential_scale])) or start == end or current_scale <= 0:
+                raise ValueError('Enter two distinct finite bounds and valid units.')
+            direction = 1 if end > start else -1
+            # Find directional crossings, without joining gaps in filtered data.
+            segments = np.split(np.arange(len(x)), np.flatnonzero(np.diff(indices) != 1) + 1)
+            matches = []
+            for seg in segments:
+                if len(seg) < 2:
+                    continue
+                xx, yy, tt = x[seg], y[seg], t[seg]
+                if not np.all(np.isfinite([xx, yy, tt])) or np.any(np.diff(tt) <= 0):
+                    continue
+                z = direction * xx
+                a, b = direction * start, direction * end
+                starts = np.flatnonzero((z[:-1] <= a) & (z[1:] > a))
+                ends = np.flatnonzero((z[:-1] < b) & (z[1:] >= b))
+                for j in starts:
+                    later = ends[ends >= j]
+                    if not len(later):
+                        continue
+                    k = later[0]
+                    # Reject a path that returned outside the interval before reaching its end.
+                    if np.any(z[j+1:k+1] < a) or np.any(z[j+1:k+1] > b):
+                        continue
+                    f0 = (start - xx[j]) / (xx[j+1] - xx[j])
+                    f1 = (end - xx[k]) / (xx[k+1] - xx[k])
+                    xs = np.r_[start, xx[j+1:k+1], end]
+                    ys = np.r_[yy[j]+f0*(yy[j+1]-yy[j]), yy[j+1:k+1], yy[k]+f1*(yy[k+1]-yy[k])]
+                    ts = np.r_[tt[j]+f0*(tt[j+1]-tt[j]), tt[j+1:k+1], tt[k]+f1*(tt[k+1]-tt[k])]
+                    keep = np.r_[True, np.diff(ts) > 0]
+                    matches.append((xs[keep], ys[keep], ts[keep]))
+            if len(matches) != 1:
+                raise ValueError(f'Found {len(matches)} matching sweep intervals; select one cycle or adjust bounds.')
+            xs, ys, ts = matches[0]
+            baseline = ys[0] + (ys[-1]-ys[0])*(xs-start)/(end-start)
+            corrected = (ys-baseline)*current_scale
+            charge = trapezoid(corrected, ts)
+            integral = trapezoid(corrected, xs*potential_scale)
+            print(f'{"Anodic" if direction > 0 else "Cathodic"} integration')
+            print(f'Integral: {integral:.8g} A·V')
+            print(f'Charge: {charge:.8g} C ({charge*1e6:.6g} µC)')
+            marker = self.GUI.marker_style_int.currentText()
+            color = self.GUI.int_color.text()
+            face = self.GUI.int_area_color.text()
+            alpha = float(self.GUI.int_alpha.text())
+            if not is_color_like(color):
+                color = '#C44E52'
+            if not is_color_like(face):
+                face = '#000000'
+            self.ax.plot(xs[[0,-1]], ys[[0,-1]], linestyle='None', marker=marker, color=color)
+            self.ax.plot(xs, baseline, linestyle='--', color=color)
+            self.ax.fill_between(xs, ys, baseline, color=face, alpha=alpha)
+            return charge
+        except Exception as e:
+            print(f'Error with CV charge integration: {e}')
+            return None
         
     def integrate_(self, x, y):
         try:
